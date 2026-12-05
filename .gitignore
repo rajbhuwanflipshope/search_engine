@@ -1,0 +1,9 @@
+venv/
+__pycache__/
+*.pyc
+.env
+Search/.env
+*.log
+*.jsonl.gz
+popularity_checkpoint.json
+.DS_Store
