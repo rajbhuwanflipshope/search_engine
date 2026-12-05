@@ -118,6 +118,7 @@ class SearchService:
         force_verbatim: bool = False,
         store_ids: Optional[List[int]] = None,
         include_products: bool = False,
+        fetch_mongo_details: bool = True,
     ) -> SearchResponse:
         """
         Execute high-performance e-commerce search returning matching product _ids:
@@ -170,6 +171,28 @@ class SearchService:
         )
 
         hits = res.get("hits", {}).get("hits", [])
+        if len(hits) < 3 and any(sep in query_to_run for sep in (",", "(", "[", "|")):
+            import re as _re_main
+            _short_q = _re_main.split(r'[\(\[\{\|,]', query_to_run, maxsplit=1)[0].strip()
+            if _short_q and len(_short_q.split()) >= 2:
+                res, clean_q, parsed_min_p, parsed_max_p, intent = search_products(
+                    os_client=self.os_client,
+                    query=_short_q,
+                    limit=candidate_limit,
+                    taxonomy=self.taxonomy,
+                    taxonomy_index=self.taxonomy_index,
+                    selected_subcat=None,
+                    min_price=min_price,
+                    max_price=max_price,
+                    sort_by=sort_option,
+                    search_mode="Production Engine",
+                    group_by_same_title=False,
+                    index_name=self.index_name,
+                    enable_highlight=False,
+                    enable_inner_hits=False,
+                    enable_combos=False,
+                )
+                hits = res.get("hits", {}).get("hits", [])
 
         # 3. Filter strictly by TARGET_STORE_IDS and store_ids if provided
         target_sid_set = {int(s) for s in TARGET_STORE_IDS}
@@ -208,17 +231,52 @@ class SearchService:
                     valid_product_ids.append(spid)
                     hit_map[spid] = (hit, sprod)
 
-        # Backfill up to `limit` using the trailing product noun(s) when a query has few exact hits
+        # Partition primary hits into stock == 1 first, then stock == 0 (preserving matched-score order)
+        if include_products and self.mongo_col is not None and valid_product_ids:
+            try:
+                from bson import ObjectId
+
+                cand_oids = [ObjectId(pid) for pid in valid_product_ids if len(pid) == 24 and all(c in "0123456789abcdefABCDEF" for c in pid)]
+                if cand_oids:
+                    meta_docs = list(self.mongo_col.find(
+                        {"_id": {"$in": cand_oids}},
+                        {"stock": 1},
+                        max_time_ms=800,
+                    ))
+                    meta_lookup = {str(d["_id"]): d for d in meta_docs}
+
+                    def _is_in_stock_1(pid: str) -> bool:
+                        m = meta_lookup.get(pid)
+                        if not m:
+                            return True
+                        return m.get("stock") in (1, True, "1", None)
+
+                    def _keep_first(pid: str) -> bool:
+                        sc = (hit_map.get(pid, ({}, {}))[0].get("_score") or 0.0)
+                        return sc >= 50.0 or _is_in_stock_1(pid)
+
+                    in_stock_ids = [pid for pid in valid_product_ids if _keep_first(pid)]
+                    out_of_stock_ids = [pid for pid in valid_product_ids if not _keep_first(pid)]
+                    valid_product_ids = in_stock_ids + out_of_stock_ids
+            except Exception as e:
+                logger.debug(f"in-stock check skipped: {e}")
+
+        # Backfill up to `limit` using the core product noun(s) AFTER primary stock==1/stock==0 ordering
         if len(valid_product_ids) < limit and len(clean_q.split()) >= 2:
-            _tail_toks = [t for t in clean_q.split() if len(t) >= 2 and not any(c.isdigit() for c in t)]
+            import re as _re
+            _bf_base = _re.split(r'[\(\[\{\|,]|\b(?:with|for|featuring|including)\b', clean_q, maxsplit=1, flags=_re.IGNORECASE)[0].strip() or clean_q
+            _bf_ignore = {"the", "a", "an", "in", "on", "of", "for", "with", "and", "or", "to", "by", "from", "set", "item", "items", "pcs", "pc", "pack", "combo", "white", "black", "blue", "red", "green", "grey", "gray", "silver", "gold", "pink", "brown", "each", "plus", "pro", "max", "ultra", "lite", "mini", "neo"}
+            _tail_toks = [t for t in _re.findall(r'[a-z0-9]+', _bf_base.lower()) if len(t) >= 2 and t not in _bf_ignore and not any(c.isdigit() for c in t)]
+            _tail_toks = [t for i, t in enumerate(_tail_toks) if i == 0 or t != _tail_toks[i - 1]]
             if _tail_toks:
-                _bf_q = " ".join(_tail_toks[-2:]) if len(_tail_toks) >= 3 else _tail_toks[-1]
+                _bf_q = " ".join(_tail_toks[-2:]) if len(_tail_toks) >= 2 else _tail_toks[-1]
+                _bf_dsl_q = {"match_phrase": {"title": {"query": _bf_q, "slop": 1}}} if len(_bf_q.split()) >= 2 else {"match": {"title": _bf_q}}
                 try:
                     _bf_res = self.os_client.search(
                         index=self.index_name,
                         body={
                             "size": (limit - len(valid_product_ids)) + 20,
-                            "query": {"match": {"title": {"query": _bf_q, "operator": "and"}}},
+                            "query": _bf_dsl_q,
                             "_source": ["product_id", "title", "price", "mrp", "discount", "brand", "category_name", "subcategory_name", "sub_cat_id", "sid", "url"],
                         },
                     )
@@ -234,31 +292,10 @@ class SearchService:
                 except Exception:
                     pass
 
-        # Filter to in-stock (stock == 1) products only when include_products=True (avoids 250-350ms remote Mongo roundtrip on fast _id-only searches)
-        if include_products and self.mongo_col is not None and valid_product_ids:
-            try:
-                from bson import ObjectId
-
-                cand_oids = [ObjectId(pid) for pid in valid_product_ids if len(pid) == 24 and all(c in "0123456789abcdefABCDEF" for c in pid)]
-                if cand_oids:
-                    meta_docs = list(self.mongo_col.find(
-                        {"_id": {"$in": cand_oids}},
-                        {"stock": 1},
-                        max_time_ms=1500,
-                    ))
-                    meta_lookup = {str(d["_id"]): d for d in meta_docs}
-
-                    def _is_in_stock_1(pid: str) -> bool:
-                        m = meta_lookup.get(pid)
-                        if not m:
-                            return True  # keep if lookup missed
-                        return m.get("stock") in (1, True, "1", None)
-
-                    in_stock_ids = [pid for pid in valid_product_ids if _is_in_stock_1(pid)]
-                    out_of_stock_ids = [pid for pid in valid_product_ids if not _is_in_stock_1(pid)]
-                    valid_product_ids = in_stock_ids + out_of_stock_ids
-            except Exception as e:
-                logger.debug(f"in-stock check skipped: {e}")
+        # Move hits missing the query head noun (_head_miss == 1) after backfill hits
+        _head_ok = [pid for pid in valid_product_ids if not hit_map.get(pid, ({}, {}))[0].get("_head_miss")]
+        _head_bad = [pid for pid in valid_product_ids if hit_map.get(pid, ({}, {}))[0].get("_head_miss")]
+        valid_product_ids = _head_ok + _head_bad
 
         final_ids = valid_product_ids[:limit]
 
@@ -266,7 +303,7 @@ class SearchService:
         if include_products and final_ids:
             detailed_products = []
             mongo_docs = {}
-            if self.mongo_col is not None:
+            if fetch_mongo_details and self.mongo_col is not None:
                 try:
                     mongo_docs = find_mongo_products(self.mongo_col, final_ids, image_url_field=IMAGE_URL_FIELD)
                 except Exception as e:

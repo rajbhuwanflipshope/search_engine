@@ -16,7 +16,7 @@ router = APIRouter()
 # Config
 # -------------------------
 
-TOP_K = 25
+TOP_K = 100
 
 
 # -------------------------
@@ -54,6 +54,7 @@ async def find_similar_products(title: str):
             query=title.strip(),
             limit=TOP_K,
             include_products=True,
+            fetch_mongo_details=False,
         )
 
         return [

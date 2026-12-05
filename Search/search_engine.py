@@ -32,7 +32,7 @@ _BRAND_LOOKUP_CACHE = {}
 
 
 def _is_catalog_brand(os_client, index_name: str, phrase: str) -> bool:
-    """Check dynamically via OpenSearch whether a query phrase is an exact catalog brand."""
+    """Check dynamically via OpenSearch whether a query phrase is primarily a catalog brand rather than a generic product noun."""
     p = (phrase or "").strip().lower()
     if not p or len(p) < 2 or p.isdigit():
         return False
@@ -51,6 +51,29 @@ def _is_catalog_brand(os_client, index_name: str, phrase: str) -> bool:
         )
         hits = res.get("hits", {}).get("hits", [])
         is_b = any(str(h.get("_source", {}).get("brand") or "").strip().lower() == p for h in hits)
+        if is_b and hasattr(os_client, "count"):
+            # Guard against generic product nouns that happen to share a minor brand name
+            # (e.g., "cycle" incense / "bicycle" playing cards vs thousands of real bicycles across other brands).
+            brand_cnt = os_client.count(
+                index=index_name,
+                body={"query": {"match_phrase": {"brand": p}}},
+            ).get("count", 0)
+            nonbrand_title_cnt = os_client.count(
+                index=index_name,
+                body={
+                    "query": {
+                        "bool": {
+                            "must": [{"match_phrase": {"title": p}}],
+                            "must_not": [
+                                {"match_phrase": {"brand": p}},
+                                {"match_phrase": {"title": f"for {p}"}},
+                            ],
+                        }
+                    }
+                },
+            ).get("count", 0)
+            if nonbrand_title_cnt > max(brand_cnt * 5, 2000):
+                is_b = False
         if len(_BRAND_LOOKUP_CACHE) > 2000:
             _BRAND_LOOKUP_CACHE.clear()
         _BRAND_LOOKUP_CACHE[p] = is_b
@@ -120,14 +143,28 @@ def build_taxonomy(source, index_name: str = OPENSEARCH_INDEX) -> tuple:
 def classify_query_intent(query_str: str, accessory_vocab=None) -> str:
     """Classify user query intent into 'ACCESSORY' vs 'CORE_PRODUCT'."""
     q_low = query_str.lower()
-    # Ignore demographic phrases like "for men", "for women", "for kids" when checking compatibility prepositions
-    q_no_demo = re.sub(r'\bfor\s+(?:men|man|mens|women|woman|womens|ladies|kids|kid|boy|boys|girl|girls|baby|babies|unisex)\b', ' ', q_low)
+    if len(q_low.split()) >= 6 and not re.search(r'\b(?:for|compatible with|suitable for)\b', q_low):
+        return "CORE_PRODUCT"
+    # Ignore demographic & place/usage phrases like "for men", "for women", "for home", "for office"
+    q_no_demo = re.sub(
+        r'\bfor\s+(?:men|man|mens|women|woman|womens|ladies|kids|kid|boy|boys|girl|girls|baby|babies|unisex|home|office|kitchen|bedroom|bathroom|living\s+room|travel|outdoor|indoor|gym|sports|school|college|daily\s+use|everyday|party|wedding|summer|winter)\b',
+        ' ',
+        q_low,
+    )
     if RE_COMPATIBLE.search(q_no_demo):
         return "ACCESSORY"
     vocab = set(accessory_vocab if accessory_vocab is not None else DYNAMIC_ACCESSORY_KEYWORDS)
+    _STANDALONE_CORE_NOUNS = {
+        "bag", "bags", "pouch", "pouches", "strap", "straps", "pen", "pens", "pencil",
+        "stand", "stands", "filter", "filters", "kit", "kits", "box", "boxes",
+        "mat", "mats", "tray", "trays", "keyboard", "mouse", "brush", "brushes",
+    }
     tokens = {t for t in RE_TOKENS.findall(q_low) if len(t) >= 2 and t not in STOPWORDS}
-    if tokens.intersection(vocab):
-        return "ACCESSORY"
+    matched_acc = tokens.intersection(vocab)
+    if matched_acc:
+        # Terms like "bags" or "pens" are core products on their own unless paired with a host hardware device
+        if (matched_acc - _STANDALONE_CORE_NOUNS) or tokens.intersection(DYNAMIC_CORE_DEVICE_WORDS):
+            return "ACCESSORY"
     return "CORE_PRODUCT"
 
 
@@ -389,7 +426,7 @@ def suggest_correction(os_client, query_str: str, index_name: str = OPENSEARCH_I
         masked_query = cp.sub(price_mask_repl, masked_query)
 
     tokens = masked_query.split()
-    if not tokens:
+    if not tokens or len(tokens) >= 6:
         return None
 
     non_price_words = []
@@ -566,6 +603,57 @@ def assign_hit_metadata(hit_obj: dict, query: str, clean_q: str):
     ]
 
 
+def _apply_price_outlier_flags(
+    hits: list,
+    taxonomy: dict,
+    effective_max_p: float,
+    sort_by: str,
+    q_tokens: list,
+):
+    """Flag extreme price outliers against max(subcat_p50, head_query_p50) so mixed subcategories don't penalize higher-ticket sub-verticals."""
+    if not hits or effective_max_p is not None or sort_by in ("Price: Low to High", "Price: High to Low"):
+        for h in hits:
+            h["_price_outlier"] = 0
+        return
+
+    pop_head_prices = sorted(
+        p
+        for p in (
+            _safe_float(h.get("_source", {}).get("price"))
+            for h in hits
+            if h.get("_head_miss", 0) == 0 and h.get("_has_pop", False)
+        )
+        if p is not None and p > 0
+    )
+    query_head_p50 = pop_head_prices[len(pop_head_prices) // 2] if len(pop_head_prices) >= 3 else 0.0
+    q_tok_set = {str(t).lower() for t in (q_tokens or [])}
+
+    for h in hits:
+        base_sc = h.get("_pre_pout_score")
+        if base_sc is None:
+            base_sc = h.get("_score") or 0.0
+            h["_pre_pout_score"] = base_sc
+        src = h.get("_source", {})
+        sub_id = str(src.get("sub_cat_id") or "")
+        subcat_info = taxonomy.get(sub_id, {}) if taxonomy else {}
+        b_toks = set(RE_TOKENS.findall((src.get("brand") or "").lower()))
+        brand_requested = bool(b_toks.intersection(q_tok_set))
+
+        h["_price_outlier"] = 0
+        h["_score"] = base_sc
+        if not subcat_info.get("is_core_hardware", False) and not brand_requested:
+            p_out = _safe_float(src.get("price"))
+            subcat_p50 = _safe_float(subcat_info.get("price_p50"), 0.0) or 0.0
+            ref_p50 = max(subcat_p50, query_head_p50)
+            if p_out is not None and ref_p50 > 0:
+                if p_out > ref_p50 * 25:
+                    h["_price_outlier"] = 2
+                    h["_score"] = base_sc * 0.10
+                elif p_out > ref_p50 * 10:
+                    h["_price_outlier"] = 1
+                    h["_score"] = base_sc * 0.25
+
+
 def post_process_search_hits(
     raw_hits: list,
     query: str,
@@ -700,6 +788,7 @@ def post_process_search_hits(
             # Universal Positional Head-Noun vs. Spec-Clause Scorer:
             # Automatically distinguishes "Dinner Plates" (head noun) from "Idli Maker (6 Plates)"
             # or "Cooktop With Ceramic Plates" or "Inverter Bulb" (modifier/spec) for ANY generic word.
+            hit["_head_miss"] = 0
             _skip_head_noun_penalty = (
                 str(effective_subcat) == "1302"
                 and len(q_tokens) == 1
@@ -708,13 +797,21 @@ def post_process_search_hits(
             if not is_accessory_intent and not _skip_head_noun_penalty and q_tokens and sort_by not in ("Price: Low to High", "Price: High to Low"):
                 non_demo_q = [t for t in q_tokens if t != detected_demo] or q_tokens
                 _UNIT_SPEC_TAILS = {"ml", "l", "ltr", "g", "gm", "gms", "kg", "mg", "cm", "mm", "inch", "inches", "ft", "pack", "pcs", "pc", "set", "combo", "each"}
-                q_head_cands = list(non_demo_q)
+                _q_main = re.split(r'[\(\[\{\|\,]|\s-\s|\b(?:with|for|featuring|including)\b', query, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+                _q_main_toks = [t.lower() for t in RE_TOKENS.findall(_q_main) if t.lower() not in STOPWORDS and t.lower() != detected_demo]
+                q_head_cands = _q_main_toks if _q_main_toks else list(non_demo_q)
                 while len(q_head_cands) > 1 and (q_head_cands[-1] in _UNIT_SPEC_TAILS or any(c.isdigit() for c in q_head_cands[-1])):
                     q_head_cands.pop()
                 q_head = q_head_cands[-1]
                 q_head_vars = get_word_variants(q_head)
                 # Split title into main clause (before parentheses or 'with'/'for'/','/'|') vs secondary spec clause
-                main_clause = re.split(r'[\(\[\{\|\,]|\s-\s|\b(?:with|for|featuring|including)\b', t_lower, maxsplit=1)[0].strip()
+                pre_spec = re.split(r'[\(\[\{\|]|\s-\s|\b(?:with|for|featuring|including)\b', t_lower, maxsplit=1)[0].strip()
+                main_clause = pre_spec.split(",", 1)[0].strip()
+                if "," in pre_spec:
+                    _after_comma_toks = [tok for tok in RE_TOKENS.findall(pre_spec.split(",", 1)[1]) if tok not in STOPWORDS]
+                    _PART_TAILS = {"wheel", "wheels", "tyre", "tyres", "tire", "tires", "tube", "tubes", "saddle", "handlebar", "mudguard", "freewheel", "kickstand", "pump", "pumps", "lock", "bell", "horn"}
+                    if pre_spec.count(",") >= 2 or (_after_comma_toks and _after_comma_toks[-1] in _PART_TAILS):
+                        main_clause = pre_spec
                 main_toks = [tok for tok in RE_TOKENS.findall(main_clause) if tok not in STOPWORDS]
                 if not any(tok in q_head_vars for tok in main_toks):
                     # Query head noun only appeared inside (...) or after "with"/"for" -> spec/feature, not the product
@@ -736,7 +833,8 @@ def post_process_search_hits(
                         # Query matches the true head noun of the title -> strong boost
                         hit["_score"] = (hit.get("_score") or 0) * 2.0
                     elif any(tok in q_head_vars for tok in trimmed[:-1]):
-                        # Query appears only as a modifier before another noun (e.g. "Inverter Bulb", "Tablet Pen")
+                        # Query appears only as a modifier before another noun (e.g. "Inverter Bulb", "Tablet Pen", "Sock Shoes")
+                        hit["_head_miss"] = 1
                         hit["_score"] = (hit.get("_score") or 0) * 0.45
 
             # Amazon-style title cleanliness & verified-brand signal
@@ -748,30 +846,18 @@ def post_process_search_hits(
                 hit["_score"] = (hit.get("_score") or 0) * 1.12
 
             b_toks = set(RE_TOKENS.findall((src.get("brand") or "").lower()))
-            brand_requested = bool(b_toks.intersection(q_tokens))
-
-            # Everyday-price sanity for non-hardware subcategories using learned subcategory median price
             hit["_price_outlier"] = 0
-            if (
-                not subcat_info.get("is_core_hardware", False)
-                and not brand_requested
-                and effective_max_p is None
-                and sort_by not in ("Price: Low to High", "Price: High to Low")
-            ):
-                p_out = _safe_float(src.get("price"))
-                subcat_p50 = subcat_info.get("price_p50")
-                if p_out is not None and subcat_p50 and subcat_p50 > 0:
-                    if p_out > subcat_p50 * 25:
-                        hit["_price_outlier"] = 2
-                        hit["_score"] = (hit.get("_score") or 0) * 0.10
-                    elif p_out > subcat_p50 * 10:
-                        hit["_price_outlier"] = 1
-                        hit["_score"] = (hit.get("_score") or 0) * 0.25
+            hit["_pre_pout_score"] = hit.get("_score") or 0.0
 
             assign_hit_metadata(hit, query, clean_q)
             doc_all_toks = t_tokens | b_toks
+            _COLOR_WORDS = {"red", "black", "white", "blue", "green", "gold", "silver", "pink", "brown", "grey", "gray", "yellow", "orange", "purple", "beige"}
+            _non_brand_t_toks = t_tokens - b_toks
             _check_q_toks = [qt for qt in q_tokens if len(qt) >= 2 and qt != detected_demo]
-            _exact = all(bool(get_word_variants(qt).intersection(doc_all_toks)) for qt in _check_q_toks) if _check_q_toks else True
+            _exact = all(
+                bool(get_word_variants(qt).intersection(_non_brand_t_toks if (qt in _COLOR_WORDS and qt in b_toks and not b_toks.issubset(set(q_tokens))) else doc_all_toks))
+                for qt in _check_q_toks
+            ) if _check_q_toks else True
             hit["_exact_match"] = _exact
             pop_v = _safe_float(src.get("popularity"), 0.0) or 0.0
             rat_v = _safe_float(src.get("rating"), 0.0) or 0.0
@@ -787,6 +873,8 @@ def post_process_search_hits(
                 combo_hits.append(hit)
             else:
                 individual_hits.append(hit)
+
+        _apply_price_outlier_flags(individual_hits, taxonomy, effective_max_p, sort_by, q_tokens)
 
         if sort_by == "Price: Low to High":
             filtered_hits = individual_hits + combo_hits
@@ -1015,6 +1103,10 @@ def search_products(
         is_accessory_intent = True
 
     effective_subcat = target_subcat if (target_subcat_info.get("is_accessory", False) or intent.get("best_score", 0) >= 8) else None
+    _is_hw_target = bool(target_subcat_info.get("is_core_hardware", False))
+    _single_cat_hit = (len(q_tokens) == 1 and intent.get("best_score", 0) >= 12)
+    if not (is_accessory_intent or _is_hw_target or detected_demo or _single_cat_hit or intent.get("best_score", 0) >= 25):
+        effective_subcat = None
     is_core_hardware = bool(taxonomy.get(effective_subcat, {}).get("is_core_hardware", False) or not effective_subcat)
 
     unwanted_acc = []
@@ -1028,7 +1120,9 @@ def search_products(
             "backpack", "backpacks", "decal", "wrap", "sticker", "dock", "tray", "trays",
             "turntable", "filter", "filters", "cooling", "lamp", "webcam", "keyboard",
             "mouse", "kanken", "sign", "signs", "magnet", "magnets", "brush", "dishcloth",
-            "stylus", "pen", "pencil", "nib", "nibs", "folio", "otg", "typecover"
+            "stylus", "pen", "pencil", "nib", "nibs", "folio", "otg", "typecover",
+            "trolley", "trolleys", "wire", "wires",
+            "pump", "pumps", "inflator", "inflators", "valve", "valves"
         ]
         q_tok_singular = {qt.rstrip("s") for qt in q_tokens}
         for acc in HIGH_PRIORITY_ACCESSORIES:
@@ -1061,8 +1155,9 @@ def search_products(
     elif sort_by == "Price: High to Low":
         sort_criteria = [{"price": {"order": "desc"}}, "_score"]
 
+    _fetch_size = max(limit * 5, 250) if (len(q_tokens) <= 2 and not is_accessory_intent and not brand_query) else max(limit * 3, 60)
     body = {
-        "size": max(limit * 3, 60),
+        "size": _fetch_size,
         "query": final_query,
         "sort": sort_criteria,
         "_source": [
@@ -1533,8 +1628,100 @@ def search_products(
             except Exception:
                 pass
 
+    # If a short generic product query was flooded by accessory/modifier titles in BM25
+    # (e.g. "cycle" -> "Cycle Lock"/"Cycle Pump" instead of real "Mountain Cycle"), expand
+    # with popularity-ranked head-noun candidates and re-evaluate price-outlier medians.
+    if (
+        not is_accessory_intent
+        and not brand_query
+        and len(q_tokens) <= 2
+        and sort_by not in ("Price: Low to High", "Price: High to Low")
+    ):
+        _head_ok_cnt = sum(1 for h in filtered_hits if not h.get("is_combo") and h.get("_head_miss", 0) == 0)
+        _target_head_ok = min(limit or 25, 20)
+        if _head_ok_cnt < _target_head_ok:
+            try:
+                _pos_bool = final_query.get("function_score", {}).get("query", {}).get("boosting", {}).get("positive", {}).get("bool", {})
+                _hx_filter = list(_pos_bool.get("filter", []))
+                _hx_must_not = [
+                    {"match_phrase": {"title": f"for {clean_q}"}},
+                    {"match_phrase": {"brand": clean_q}},
+                ]
+                _hx_body = {
+                    "size": 150,
+                    "query": {
+                        "function_score": {
+                            "query": {
+                                "bool": {
+                                    "must": [{"match_phrase": {"title": clean_q}}],
+                                    "must_not": _hx_must_not,
+                                    "filter": _hx_filter,
+                                }
+                            },
+                            "functions": [
+                                {"field_value_factor": {"field": "popularity", "factor": 120.0, "missing": 0.0}},
+                                {"field_value_factor": {"field": "rating_count", "factor": 12.0, "modifier": "log1p", "missing": 0.0}},
+                            ],
+                            "score_mode": "sum",
+                            "boost_mode": "sum",
+                        }
+                    },
+                    "_source": body["_source"],
+                }
+                _hx_res = os_client.search(index=index_name, body=_hx_body)
+                _hx_raw = _hx_res.get("hits", {}).get("hits", [])
+                _hx_proc = post_process_search_hits(
+                    raw_hits=_hx_raw,
+                    query=query,
+                    clean_q=clean_q,
+                    q_tokens=q_tokens,
+                    is_accessory_intent=is_accessory_intent,
+                    taxonomy=taxonomy,
+                    core_device_subcats=core_device_subcats,
+                    unwanted_acc=unwanted_acc,
+                    effective_subcat=effective_subcat,
+                    detected_demo=detected_demo,
+                    limit=None,
+                    is_core_hardware=is_core_hardware,
+                    effective_max_p=effective_max_p,
+                    sort_by=sort_by,
+                )
+                _seen_hx = {str(h.get("_id") or h.get("_source", {}).get("product_id") or "") for h in filtered_hits}
+                _seen_hx_titles = {" ".join((h.get("_source", {}).get("title") or "").lower().split()) for h in filtered_hits}
+                _added_hx = False
+                for _hh in _hx_proc:
+                    if _hh.get("is_combo") or _hh.get("_head_miss", 0) != 0:
+                        continue
+                    _hid = str(_hh.get("_id") or _hh.get("_source", {}).get("product_id") or "")
+                    _ht = " ".join((_hh.get("_source", {}).get("title") or "").lower().split())
+                    if (_hid and _hid in _seen_hx) or _ht in _seen_hx_titles:
+                        continue
+                    if _hid:
+                        _seen_hx.add(_hid)
+                    _seen_hx_titles.add(_ht)
+                    filtered_hits.append(_hh)
+                    _added_hx = True
+                if _added_hx:
+                    _apply_price_outlier_flags(
+                        [h for h in filtered_hits if not h.get("is_combo")],
+                        taxonomy,
+                        effective_max_p,
+                        sort_by,
+                        q_tokens,
+                    )
+            except Exception:
+                pass
+
     if sort_by not in ("Price: Low to High", "Price: High to Low"):
-        filtered_hits.sort(key=lambda x: (1 - x.get("_head_miss", 0), x.get("_score") or 0.0), reverse=True)
+        filtered_hits.sort(
+            key=lambda x: (
+                1 if x.get("_exact_match", True) else 0,
+                1 - x.get("_head_miss", 0),
+                2 - x.get("_price_outlier", 0),
+                x.get("_score") or 0.0,
+            ),
+            reverse=True,
+        )
     normalize_scores_and_badges(filtered_hits, clean_q)
 
     # Diversity Reranker for generic / non-brand queries:
@@ -1613,7 +1800,15 @@ def search_products(
                         selected_ids.add(hk)
 
             filtered_hits = selected
-            filtered_hits.sort(key=lambda x: (x.get("_tier", 0 if x.get("_has_pop") else 1), not bool(x.get("_has_pop", False))))
+            filtered_hits.sort(
+                key=lambda x: (
+                    0 if x.get("_exact_match", True) else 1,
+                    x.get("_head_miss", 0),
+                    x.get("_price_outlier", 0),
+                    x.get("_tier", 0 if x.get("_has_pop") else 1),
+                    not bool(x.get("_has_pop", False)),
+                )
+            )
 
     if limit:
         filtered_hits = filtered_hits[:limit]
