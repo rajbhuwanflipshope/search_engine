@@ -25,8 +25,8 @@ OPENSEARCH_INDEX = os.getenv("OPENSEARCH_INDEX", "products-v1").strip()
 OPENSEARCH_POOL_MAXSIZE = max(1, int(os.getenv("OPENSEARCH_POOL_MAXSIZE", "20")))
 
 # MongoDB Configuration
-_raw_mongo = os.getenv("MONGO_URI") or os.getenv("MONGODB_URI") or "mongodb://read_only:v%3F8lT%21sw%26pu4ec2zaPra@143.110.184.59:27017/?authMechanism=DEFAULT"
-MONGO_URI = _raw_mongo.strip()
+# Secret: set MONGO_URI in .env (never hard-code credentials here)
+MONGO_URI = (os.getenv("MONGO_URI") or os.getenv("MONGODB_URI") or "").strip()
 MONGO_DB = os.getenv("MONGO_DB", "fs_graph").strip()
 MONGO_COLLECTION = os.getenv("MONGO_COLLECTION", "price_graph").strip()
 IMAGE_URL_FIELD = os.getenv("IMAGE_URL_FIELD", "imgurl").strip()
@@ -77,7 +77,8 @@ AUTOCOMPLETE_ENDPOINT_URL = "http://127.0.0.1:8008/suggest"
 
 # Production API Security & Authentication
 # Comma-separated list of valid API keys for production clients
-_raw_keys = os.getenv("SEARCH_API_KEYS") or os.getenv("SEARCH_API_KEY") or "fs_live_sec_prod_key_982347"
+# Secret: set SEARCH_API_KEYS in .env (never hard-code keys here)
+_raw_keys = os.getenv("SEARCH_API_KEYS") or os.getenv("SEARCH_API_KEY") or ""
 API_KEYS = {k.strip() for k in _raw_keys.split(",") if k.strip()}
 API_KEY_HEADER_NAME = "X-API-Key"
 REQUIRE_API_KEY = os.getenv("REQUIRE_API_KEY", "false").strip().lower() in ("true", "1", "yes")
@@ -86,6 +87,8 @@ REQUIRE_API_KEY = os.getenv("REQUIRE_API_KEY", "false").strip().lower() in ("tru
 def get_mongo_client(timeout_ms: int = 5000):
     """Create and return a MongoDB client instance."""
     import pymongo
+    if not MONGO_URI:
+        raise RuntimeError("MONGO_URI is not set. Add it to search_api/.env (see .env.example).")
     return pymongo.MongoClient(MONGO_URI, serverSelectionTimeoutMS=timeout_ms)
 
 

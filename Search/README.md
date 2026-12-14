@@ -29,7 +29,7 @@ Search/
 Set in `.env`:
 ```ini
 REQUIRE_API_KEY=true
-SEARCH_API_KEYS=fs_live_sec_prod_key_982347,fs_prod_live_2761afaa13c31d4900f9577545720e5c1966d0d20b26a35c
+SEARCH_API_KEYS=<key-1>,<key-2>
 ```
 
 ### Passing the API Key in Client Requests
@@ -38,12 +38,12 @@ Clients can authenticate using either:
 
 1. **Header (Recommended)**:
    ```bash
-   curl -H "X-API-Key: fs_live_sec_prod_key_982347" "http://YOUR_SERVER_IP:8000/search?q=ac"
+   curl -H "X-API-Key: <YOUR_API_KEY>" "http://YOUR_SERVER_IP:8000/search?q=ac"
    ```
 
 2. **Query Parameter**:
    ```bash
-   curl "http://YOUR_SERVER_IP:8000/search?q=ac&api_key=fs_live_sec_prod_key_982347"
+   curl "http://YOUR_SERVER_IP:8000/search?q=ac&api_key=<YOUR_API_KEY>"
    ```
 
 *Note: The `/health` endpoint is unauthenticated so load balancers, Docker, and Kubernetes health probes can check status freely.*
@@ -98,7 +98,7 @@ You can push newly scraped or updated products directly into OpenSearch `product
 ### A. Index a Single Product (or Array of Products)
 
 * **Endpoint**: `POST /index/products?refresh=true`
-* **Headers**: `X-API-Key: fs_live_sec_prod_key_982347`, `Content-Type: application/json`
+* **Headers**: `X-API-Key: <YOUR_API_KEY>`, `Content-Type: application/json`
 * **Body** (Single product or JSON array up to 1000 items):
 ```json
 {
@@ -114,7 +114,7 @@ You can push newly scraped or updated products directly into OpenSearch `product
 
 ```bash
 curl -X POST "http://YOUR_SERVER_IP:8000/index/products?refresh=true" \
-  -H "X-API-Key: fs_live_sec_prod_key_982347" \
+  -H "X-API-Key: <YOUR_API_KEY>" \
   -H "Content-Type: application/json" \
   -d '{
     "product_id": "flipkart_MOB12345",
@@ -130,7 +130,7 @@ curl -X POST "http://YOUR_SERVER_IP:8000/index/products?refresh=true" \
 * **Batch Ingestion (Array)**:
 ```bash
 curl -X POST "http://YOUR_SERVER_IP:8000/index/products?refresh=false" \
-  -H "X-API-Key: fs_live_sec_prod_key_982347" \
+  -H "X-API-Key: <YOUR_API_KEY>" \
   -H "Content-Type: application/json" \
   -d '[
     {"product_id": "p1", "title": "Product One", "sub_cat_id": "101", "price": 1999.0, "sid": 1},
@@ -141,10 +141,10 @@ curl -X POST "http://YOUR_SERVER_IP:8000/index/products?refresh=false" \
 ### B. Delete a Product from Index
 
 * **Endpoint**: `DELETE /index/products/{product_id}?refresh=true`
-* **Headers**: `X-API-Key: fs_live_sec_prod_key_982347`
+* **Headers**: `X-API-Key: <YOUR_API_KEY>`
 
 ```bash
 curl -X DELETE "http://YOUR_SERVER_IP:8000/index/products/flipkart_MOB12345?refresh=true" \
-  -H "X-API-Key: fs_live_sec_prod_key_982347"
+  -H "X-API-Key: <YOUR_API_KEY>"
 ```
 

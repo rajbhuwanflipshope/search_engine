@@ -12,7 +12,9 @@ load_dotenv(BASE_DIR / ".env")
 load_dotenv()
 
 # Database Config
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://read_only:v%3F8lT%21sw%26pu4ec2zaPra@143.110.184.59:27017/?authMechanism=DEFAULT")
+MONGO_URI = os.getenv("MONGO_URI") or os.getenv("MONGODB_URI")
+if not MONGO_URI:
+    raise SystemExit("MONGO_URI is not set. Add it to search_api/.env (see .env.example).")
 OPENSEARCH_HOST = os.getenv("OPENSEARCH_HOST", "localhost")
 OPENSEARCH_PORT = int(os.getenv("OPENSEARCH_PORT", "9200"))
 INDEX_NAME = os.getenv("OPENSEARCH_INDEX", "products-v1")
