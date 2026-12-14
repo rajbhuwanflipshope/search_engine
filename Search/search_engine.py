@@ -756,7 +756,7 @@ def post_process_search_hits(
             if is_compatibility_stuffed(t_lower, q_tokens, unwanted_acc_set):
                 continue
 
-            if not is_accessory_intent:
+            if not is_accessory_intent and effective_max_p is None:
                 p_flt = _safe_float(src.get("price"))
                 if p_flt is not None:
                     learned_floor = subcat_info.get("learned_price_floor")
@@ -1573,7 +1573,14 @@ def search_products(
         and sort_by not in ("Price: Low to High", "Price: High to Low")
     ):
         _bf_unit_tails = {"ml", "l", "ltr", "g", "gm", "gms", "kg", "mg", "cm", "mm", "inch", "inches", "ft", "pack", "pcs", "pc", "set", "combo", "each"}
-        _bf_cands = [t for t in q_tokens if t != detected_demo and t not in _bf_unit_tails and not any(c.isdigit() for c in t)]
+        _bf_main = re.split(r'[\(\[\{\|\,\+\&]|\s-\s|\b(?:with|for|featuring|including)\b', clean_q, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+        _bf_main_toks = [t.lower() for t in RE_TOKENS.findall(_bf_main) if t.lower() not in STOPWORDS]
+        _raw_bf = _bf_main_toks if len(_bf_main_toks) >= 2 else q_tokens
+        _bf_cands = []
+        for t in _raw_bf:
+            if t != detected_demo and t not in _bf_unit_tails and not any(c.isdigit() for c in t):
+                if not _bf_cands or _bf_cands[-1] != t:
+                    _bf_cands.append(t)
         if _bf_cands:
             _bf_q = " ".join(_bf_cands[-2:]) if len(_bf_cands) >= 2 else _bf_cands[-1]
             _needed = _min_target - len(filtered_hits)
@@ -1805,6 +1812,7 @@ def search_products(
                     0 if x.get("_exact_match", True) else 1,
                     x.get("_head_miss", 0),
                     x.get("_price_outlier", 0),
+                    -(x.get("_score") or 0.0),
                     x.get("_tier", 0 if x.get("_has_pop") else 1),
                     not bool(x.get("_has_pop", False)),
                 )

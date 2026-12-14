@@ -9,5 +9,6 @@ if CURRENT_DIR not in sys.path:
 if __name__ == "__main__":
     host = os.getenv("SEARCH_API_HOST", "0.0.0.0")
     port = int(os.getenv("SEARCH_API_PORT", "8001"))
-    uvicorn.run("app:app", host=host, port=port, reload=False, log_level="info")
+    workers = max(1, int(os.getenv("SEARCH_API_WORKERS", "2")))
+    uvicorn.run("app:app", host=host, port=port, workers=workers, reload=False, log_level="info")
 

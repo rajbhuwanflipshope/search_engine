@@ -2,6 +2,7 @@ import logging
 import math
 import os
 import sys
+import time
 from typing import List, Optional, Tuple, Dict, Any
 
 # Ensure parent directory (search_en) and package directory (Search) are on sys.path
@@ -129,6 +130,10 @@ class SearchService:
         5. Returns lightweight list of product _id strings and optional product objects
         """
         raw_query = (query or "").strip()
+        search_started = time.perf_counter()
+        correction_ms = 0.0
+        engine_ms = 0.0
+        mongo_stock_ms = 0.0
         if not raw_query:
             return SearchResponse(
                 query="",
@@ -138,7 +143,9 @@ class SearchService:
             )
 
         # 1. Spelling correction check (mirrors app.py behavior)
+        phase_started = time.perf_counter()
         suggested_query = suggest_correction(self.os_client, raw_query, index_name=self.index_name)
+        correction_ms = (time.perf_counter() - phase_started) * 1000
         query_to_run = raw_query if (force_verbatim or not suggested_query) else suggested_query
 
         # Map sort options to engine expectations
@@ -151,7 +158,9 @@ class SearchService:
             sort_option = "Relevance (Default)"
 
         # 2. Search products in OpenSearch matching app.py parameters
-        candidate_limit = max(limit + 30, int(limit * 3))
+        candidate_multiplier = max(1.0, float(os.getenv("SEARCH_CANDIDATE_MULTIPLIER", "1.5")))
+        candidate_limit = max(limit + 30, int(limit * candidate_multiplier))
+        phase_started = time.perf_counter()
         res, clean_q, parsed_min_p, parsed_max_p, intent = search_products(
             os_client=self.os_client,
             query=query_to_run,
@@ -193,6 +202,7 @@ class SearchService:
                     enable_combos=False,
                 )
                 hits = res.get("hits", {}).get("hits", [])
+        engine_ms = (time.perf_counter() - phase_started) * 1000
 
         # 3. Filter strictly by TARGET_STORE_IDS and store_ids if provided
         target_sid_set = {int(s) for s in TARGET_STORE_IDS}
@@ -232,8 +242,11 @@ class SearchService:
                     hit_map[spid] = (hit, sprod)
 
         # Partition primary hits into stock == 1 first, then stock == 0 (preserving matched-score order)
-        if include_products and self.mongo_col is not None and valid_product_ids:
+        # The lightweight API path sets fetch_mongo_details=False. Avoid the stock lookup
+        # there too; it exists only to reorder products by stock and can block on MongoDB.
+        if include_products and fetch_mongo_details and self.mongo_col is not None and valid_product_ids:
             try:
+                phase_started = time.perf_counter()
                 from bson import ObjectId
 
                 cand_oids = [ObjectId(pid) for pid in valid_product_ids if len(pid) == 24 and all(c in "0123456789abcdefABCDEF" for c in pid)]
@@ -258,8 +271,10 @@ class SearchService:
                     in_stock_ids = [pid for pid in valid_product_ids if _keep_first(pid)]
                     out_of_stock_ids = [pid for pid in valid_product_ids if not _keep_first(pid)]
                     valid_product_ids = in_stock_ids + out_of_stock_ids
+                mongo_stock_ms = (time.perf_counter() - phase_started) * 1000
             except Exception as e:
                 logger.debug(f"in-stock check skipped: {e}")
+                mongo_stock_ms = (time.perf_counter() - phase_started) * 1000
 
         # Backfill up to `limit` using the core product noun(s) AFTER primary stock==1/stock==0 ordering
         if len(valid_product_ids) < limit and len(clean_q.split()) >= 2:
@@ -367,12 +382,24 @@ class SearchService:
                     )
                 )
 
-        return SearchResponse(
+        response = SearchResponse(
             query=raw_query,
             total_matches=len(final_ids),
             results=final_ids,
             products=detailed_products,
         )
+        logger.info(
+            "search_timing query_len=%d correction_ms=%.1f search_engine_ms=%.1f "
+            "mongo_stock_ms=%.1f total_ms=%.1f candidate_limit=%d results=%d",
+            len(raw_query),
+            correction_ms,
+            engine_ms,
+            mongo_stock_ms,
+            (time.perf_counter() - search_started) * 1000,
+            candidate_limit,
+            len(final_ids),
+        )
+        return response
 
     def index_products(
         self,

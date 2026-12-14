@@ -1,4 +1,9 @@
+import asyncio
 import logging
+import os
+import threading
+import time
+from collections import OrderedDict
 
 from typing import Optional
 
@@ -17,6 +22,16 @@ router = APIRouter()
 # -------------------------
 
 TOP_K = 100
+RESULT_CACHE_TTL_SECONDS = max(0, int(os.getenv("SEARCH_RESULT_CACHE_TTL_SECONDS", "30")))
+RESULT_CACHE_MAX_SIZE = max(1, int(os.getenv("SEARCH_RESULT_CACHE_MAX_SIZE", "512")))
+MAX_ACTIVE_SEARCHES = max(1, int(os.getenv("SEARCH_MAX_ACTIVE", "8")))
+MAX_QUEUED_SEARCHES = max(0, int(os.getenv("SEARCH_MAX_QUEUED", "32")))
+
+# Bound admitted work per worker: active searches plus a finite waiting queue.
+_request_admission = asyncio.Semaphore(MAX_ACTIVE_SEARCHES + MAX_QUEUED_SEARCHES)
+_active_searches = asyncio.Semaphore(MAX_ACTIVE_SEARCHES)
+_result_cache = OrderedDict()
+_result_cache_lock = threading.Lock()
 
 
 # -------------------------
@@ -48,16 +63,34 @@ async def find_similar_products(title: str):
     if not title or not title.strip():
         return []
 
-    try:
-        res = await run_in_threadpool(
-            search_service.search,
-            query=title.strip(),
-            limit=TOP_K,
-            include_products=True,
-            fetch_mongo_details=False,
-        )
+    normalized_title = " ".join(title.casefold().split())
+    now = time.monotonic()
+    if RESULT_CACHE_TTL_SECONDS:
+        with _result_cache_lock:
+            cached = _result_cache.get(normalized_title)
+            if cached is not None:
+                expires_at, products = cached
+                if expires_at > now:
+                    _result_cache.move_to_end(normalized_title)
+                    return [dict(product) for product in products]
+                _result_cache.pop(normalized_title, None)
 
-        return [
+    # Reject excess load rather than allowing an unbounded number of requests to wait.
+    if _request_admission.locked():
+        raise HTTPException(status_code=503, detail="Search is busy; retry shortly.")
+
+    await _request_admission.acquire()
+    try:
+        async with _active_searches:
+            res = await run_in_threadpool(
+                search_service.search,
+                query=title.strip(),
+                limit=TOP_K,
+                include_products=True,
+                fetch_mongo_details=False,
+            )
+
+        products = [
             {
                 "_id": str(p.product_id),
                 "score": round(float(p.score or 0.0), 4),
@@ -65,10 +98,19 @@ async def find_similar_products(title: str):
             for p in (res.products or [])
             if p.product_id
         ]
+        if RESULT_CACHE_TTL_SECONDS:
+            with _result_cache_lock:
+                _result_cache[normalized_title] = (time.monotonic() + RESULT_CACHE_TTL_SECONDS, products)
+                _result_cache.move_to_end(normalized_title)
+                while len(_result_cache) > RESULT_CACHE_MAX_SIZE:
+                    _result_cache.popitem(last=False)
+        return [dict(product) for product in products]
 
-    except Exception as e:
-        print("SEARCH ERROR:", str(e))
-        raise e
+    except Exception:
+        logger.exception("Search failed")
+        raise
+    finally:
+        _request_admission.release()
 
 
 # -------------------------
@@ -78,14 +120,23 @@ async def find_similar_products(title: str):
 @router.post("/search")
 async def search_products(request: SearchRequest):
     try:
+        route_started = time.perf_counter()
         search_text = request.get_search_text()
         logger.info(f"job_id {request.job_id} query {search_text}")
         similar_products = await find_similar_products(search_text)
+        logger.info(
+            "search_request_timing job_id=%s elapsed_ms=%.1f result_count=%d",
+            request.job_id,
+            (time.perf_counter() - route_started) * 1000,
+            len(similar_products),
+        )
         return {
             "job_id": request.job_id,
             "similar_products": similar_products,
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=500,

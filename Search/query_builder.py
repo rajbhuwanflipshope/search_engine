@@ -67,6 +67,7 @@ _SYNONYM_CROSS_BOOST: dict[str, list[str]] = {
     "pendrive":          ["pen drive", "flash drive"],
     "water purifier":    ["ro water purifier", "water filter"],
     "sneakers":          ["casual shoes", "sports shoes", "running shoes"],
+    "doodh":             ["toned milk", "full cream milk", "milk"],
 }
 
 
@@ -391,9 +392,8 @@ def build_search_query_dsl(
 
     # Data-driven hardware price floor learned from OpenSearch subcategory price distribution
     q_tok_set_lower = {t.lower() for t in q_tokens}
-    if not is_accessory_intent and effective_min_p is None and learned_price_floor and learned_price_floor > 0:
-        if effective_max_p is None or effective_max_p > learned_price_floor:
-            filter_clauses.append({"range": {"price": {"gte": learned_price_floor}}})
+    if not is_accessory_intent and effective_min_p is None and effective_max_p is None and learned_price_floor and learned_price_floor > 0:
+        filter_clauses.append({"range": {"price": {"gte": learned_price_floor}}})
 
     # Exclude generic non-hardware noise (toys, cleaners, stickers, vibration pads) when searching core hardware/appliances
     if not is_accessory_intent and is_core_hardware:

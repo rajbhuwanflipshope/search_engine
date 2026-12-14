@@ -306,6 +306,9 @@ def parse_price_intent(query_str: str) -> tuple:
     if min_price is not None and max_price is not None and min_price > max_price:
         min_price, max_price = max_price, min_price
 
+    if min_price is not None or max_price is not None:
+        q = re.sub(r'(?:^|\s)(?:rupees?|rs\.?|inr|only)(?=\s|$)|/-', ' ', q, flags=re.IGNORECASE)
+
     clean_q = re.sub(r'\s+', ' ', q).strip()
     return clean_q, min_price, max_price
 

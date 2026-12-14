@@ -22,6 +22,7 @@ OPENSEARCH_PASSWORD = os.getenv("OPENSEARCH_PASSWORD", "").strip() or None
 OPENSEARCH_USE_SSL = os.getenv("OPENSEARCH_USE_SSL", "false").strip().lower() in ("true", "1", "yes")
 OPENSEARCH_VERIFY_CERTS = os.getenv("OPENSEARCH_VERIFY_CERTS", "true").strip().lower() in ("true", "1", "yes")
 OPENSEARCH_INDEX = os.getenv("OPENSEARCH_INDEX", "products-v1").strip()
+OPENSEARCH_POOL_MAXSIZE = max(1, int(os.getenv("OPENSEARCH_POOL_MAXSIZE", "20")))
 
 # MongoDB Configuration
 _raw_mongo = os.getenv("MONGO_URI") or os.getenv("MONGODB_URI") or "mongodb://read_only:v%3F8lT%21sw%26pu4ec2zaPra@143.110.184.59:27017/?authMechanism=DEFAULT"
@@ -100,19 +101,12 @@ def get_opensearch_client(timeout: int = 10, max_retries: int = 2) -> OpenSearch
     Create and return an OpenSearch client instance using central configuration.
     Supports local instances and Cloud providers (AWS, Aiven, Bonsai).
     """
-    if OPENSEARCH_URL:
-        return OpenSearch(
-            hosts=[OPENSEARCH_URL],
-            timeout=timeout,
-            max_retries=max_retries,
-            retry_on_timeout=True
-        )
-
     client_kwargs = {
-        "hosts": [{"host": OPENSEARCH_HOST, "port": OPENSEARCH_PORT}],
+        "hosts": [OPENSEARCH_URL] if OPENSEARCH_URL else [{"host": OPENSEARCH_HOST, "port": OPENSEARCH_PORT}],
         "timeout": timeout,
         "max_retries": max_retries,
-        "retry_on_timeout": True
+        "retry_on_timeout": True,
+        "pool_maxsize": OPENSEARCH_POOL_MAXSIZE,
     }
 
     if OPENSEARCH_USER and OPENSEARCH_PASSWORD:
