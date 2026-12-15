@@ -675,28 +675,59 @@ def check_words_frequency(os_client, index_name: str, words: list) -> dict:
             counts[w] = c
     if not missing:
         return counts
-    words = missing
-    aggs = {
-        f"cnt_{i}": {
-            "filter": {
-                "bool": {
-                    "should": [
-                        {"term": {"title": w.lower()}},
-                        {"term": {"brand": w.lower()}}
-                    ]
-                }
-            }
-        }
-        for i, w in enumerate(words)
-    }
+    # One count query per word, sent together. A query reads only the listings that contain the
+    # word; a filter aggregation (the old way) walked all 10.7M listings for every word.
+    lines = []
+    for w in missing:
+        lines.append({"index": index_name})
+        lines.append({
+            "size": 0,
+            "track_total_hits": True,
+            "query": {"bool": {"should": [{"term": {"title": w}}, {"term": {"brand": w}}]}},
+        })
     try:
-        res = os_client.search(index=index_name, body={"size": 0, "aggs": aggs})
-        for i, w in enumerate(words):
-            counts[w] = res.get("aggregations", {}).get(f"cnt_{i}", {}).get("doc_count", 0)
+        responses = os_client.msearch(body=lines).get("responses", [])
+        for w, res in zip(missing, responses):
+            if res.get("error"):
+                continue
+            counts[w] = res.get("hits", {}).get("total", {}).get("value", 0)
             _WORD_COUNT_CACHE.set((index_name, w), counts[w])
         return counts
     except Exception:
         return counts
+
+
+_COMPOUND_CACHE = TTLCache(max_entries=20000)
+
+
+def _compound_counts(os_client, index_name: str, c1: str, c2: str, joined: str):
+    """For two adjacent words: listings with the phrase "c1 c2", listings with the joined word
+    "c1c2", and close spellings of the joined word. Kept for a few minutes per pair. Count queries
+    read only the listings that contain the words; filter aggregations walked the whole index."""
+    key = (index_name, c1, c2, joined)
+    hit = _COMPOUND_CACHE.get(key)
+    if hit is not None:
+        return hit
+    lines = [
+        {"index": index_name},
+        {"size": 0, "track_total_hits": True, "query": {"match_phrase": {"title": f"{c1} {c2}"}}},
+        {"index": index_name},
+        {"size": 0, "track_total_hits": True, "query": {"term": {"title": joined}}},
+        {"index": index_name},
+        {"size": 0, "query": {"match_none": {}}, "suggest": {"j_sug": {
+            "text": joined,
+            "term": {"field": "title", "size": 2, "sort": "score", "suggest_mode": "always", "max_edits": 1},
+        }}},
+    ]
+    responses = os_client.msearch(body=lines).get("responses", [])
+    if len(responses) != 3 or any(r.get("error") for r in responses):
+        raise RuntimeError("compound count failed")
+    p_cnt = responses[0].get("hits", {}).get("total", {}).get("value", 0)
+    j_cnt = responses[1].get("hits", {}).get("total", {}).get("value", 0)
+    opts = (responses[2].get("suggest", {}).get("j_sug") or [{}])[0].get("options", [])
+    result = (p_cnt, j_cnt, opts)
+    _COMPOUND_CACHE.set(key, result)
+    return result
 
 
 def suggest_correction(os_client, query_str: str, index_name: str = OPENSEARCH_INDEX) -> str:
@@ -823,26 +854,9 @@ def suggest_correction(os_client, query_str: str, index_name: str = OPENSEARCH_I
                 if '-' not in t1 and '-' not in t2 and (is_model_code or (len(c1) >= 2 and len(c2) >= 2)) and c1 not in STOPWORDS and c2 not in STOPWORDS and not (t1.startswith("__") or t2.startswith("__")):
                     joined = c1 + c2
                     try:
-                        comp_body = {
-                            "size": 0,
-                            "aggs": {
-                                "phrase_cnt": {"filter": {"match_phrase": {"title": f"{c1} {c2}"}}},
-                                "joined_cnt": {"filter": {"term": {"title": joined}}},
-                            },
-                            "suggest": {
-                                "j_sug": {
-                                    "text": joined,
-                                    "term": {"field": "title", "size": 2, "sort": "score", "suggest_mode": "always", "max_edits": 1}
-                                }
-                            }
-                        }
-                        comp_res = os_client.search(index=index_name, body=comp_body)
-                        aggs = comp_res.get("aggregations", {})
-                        p_cnt = aggs.get("phrase_cnt", {}).get("doc_count", 0)
-                        j_cnt = aggs.get("joined_cnt", {}).get("doc_count", 0)
+                        p_cnt, j_cnt, opts = _compound_counts(os_client, index_name, c1, c2, joined)
                         best_j = joined
                         if j_cnt < 100 and not is_model_code:  # never turn "ps 5" into a different model ("ps4")
-                            opts = comp_res.get("suggest", {}).get("j_sug", [{}])[0].get("options", [])
                             for opt in opts:
                                 if opt.get("score", 0) >= 0.80 and opt.get("freq", 0) >= 150:
                                     best_j = opt["text"]

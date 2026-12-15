@@ -32,6 +32,9 @@ _request_admission = asyncio.Semaphore(MAX_ACTIVE_SEARCHES + MAX_QUEUED_SEARCHES
 _active_searches = asyncio.Semaphore(MAX_ACTIVE_SEARCHES)
 _result_cache = OrderedDict()
 _result_cache_lock = threading.Lock()
+# Searches running right now in this worker, by normalized text. A request for the same text
+# waits for that search instead of starting another one (only touched on the event loop thread).
+_in_flight: dict = {}
 
 
 # -------------------------
@@ -75,11 +78,18 @@ async def find_similar_products(title: str):
                     return [dict(product) for product in products]
                 _result_cache.pop(normalized_title, None)
 
+    running = _in_flight.get(normalized_title)
+    if running is not None:
+        products = await asyncio.shield(running)
+        return [dict(product) for product in products]
+
     # Reject excess load rather than allowing an unbounded number of requests to wait.
     if _request_admission.locked():
         raise HTTPException(status_code=503, detail="Search is busy; retry shortly.")
 
     await _request_admission.acquire()
+    shared = asyncio.get_running_loop().create_future()
+    _in_flight[normalized_title] = shared
     try:
         async with _active_searches:
             res = await run_in_threadpool(
@@ -104,13 +114,20 @@ async def find_similar_products(title: str):
                 _result_cache.move_to_end(normalized_title)
                 while len(_result_cache) > RESULT_CACHE_MAX_SIZE:
                     _result_cache.popitem(last=False)
+        shared.set_result(products)
         return [dict(product) for product in products]
 
-    except Exception:
-        logger.exception("Search failed")
+    except BaseException as exc:
+        if isinstance(exc, Exception):
+            logger.exception("Search failed")
+        if not shared.done():
+            shared.set_exception(exc if isinstance(exc, Exception) else RuntimeError("search cancelled"))
+            shared.exception()  # mark as seen, so asyncio does not warn when nobody was waiting
         raise
     finally:
         _request_admission.release()
+        if _in_flight.get(normalized_title) is shared:
+            del _in_flight[normalized_title]
 
 
 # -------------------------
