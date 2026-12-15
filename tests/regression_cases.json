@@ -1800,6 +1800,28 @@
         "home ups"
       ],
       "note": "'inverter ac' is an AC: the inverter rule must not fire"
+    },
+    {
+      "q": "samsung s25 edge",
+      "need": [
+        "s25",
+        "edge"
+      ],
+      "top": 10,
+      "min": 10,
+      "want": [
+        "s25 edge"
+      ],
+      "ban": [
+        "case",
+        "cover",
+        "tempered",
+        "glass",
+        "guard",
+        "membrane",
+        "charger"
+      ],
+      "note": "Amazon phone titles say 'Snapdragon 8 Elite for Galaxy' / '3900mAh Battery' after '|': must not be treated as accessories"
     }
   ]
 }

@@ -880,7 +880,12 @@ def post_process_search_hits(
                     if any(cw in t_lower for cw in ("body lotion", "lotion", "cleansing milk", "antiseptic cream", "moisturizer", "moisturiser", "face wash", "shampoo", "toner", "serum", "nivea", "boroplus", "vaseline")) or (src.get("brand") or "").strip().lower() in ("nivea", "boroplus", "vaseline"):
                         continue
 
-            t_no_demo = re.sub(r'\bfor\s+(?:men|man|mens|women|woman|womens|ladies|kids|kid|boy|boys|girl|girls|baby|babies|unisex|adults|couples|her|him)\b', ' ', t_lower)
+            # Amazon titles are "Product | feature | feature". When the product part already names the searched
+            # product, judge accessory words only there: "Samsung Galaxy S25 Edge 5G | Snapdragon 8 Elite for
+            # Galaxy Processor | 3900mAh Battery" is the phone, not something "for Galaxy" or a battery.
+            _t_product = t_lower.split("|", 1)[0]
+            _t_scope = _t_product if (_t_product != t_lower and has_all_product_words(_t_product, q_tokens)) else t_lower
+            t_no_demo = re.sub(r'\bfor\s+(?:men|man|mens|women|woman|womens|ladies|kids|kid|boy|boys|girl|girls|baby|babies|unisex|adults|couples|her|him)\b', ' ', _t_scope)
             if RE_COMPATIBLE.search(t_no_demo):
                 continue
 
@@ -908,7 +913,7 @@ def post_process_search_hits(
             is_combo = is_combo_listing(t_lower, q_tokens, unwanted_acc_set)
 
             t_tokens = set(RE_TOKENS.findall(t_lower))
-            if t_tokens.intersection(unwanted_acc_set) and not is_combo:
+            if set(RE_TOKENS.findall(_t_scope)).intersection(unwanted_acc_set) and not is_combo:
                 continue
 
             # Fast Python title deduplication per store/price so same generic title across different stores/variants isn't dropped
