@@ -5,6 +5,9 @@ http.client._MAXHEADERS = 1000
 from dotenv import load_dotenv
 from opensearchpy import OpenSearch
 
+# An index name set in the shell wins over .env (e.g. to run a test API on another index).
+_SHELL_INDEX = (os.environ.get("OPENSEARCH_INDEX") or "").strip()
+
 # Load environment variables
 _env_path = os.path.join(os.path.dirname(__file__), ".env")
 if os.path.exists(_env_path):
@@ -21,7 +24,7 @@ OPENSEARCH_USER = os.getenv("OPENSEARCH_USER", "").strip() or None
 OPENSEARCH_PASSWORD = os.getenv("OPENSEARCH_PASSWORD", "").strip() or None
 OPENSEARCH_USE_SSL = os.getenv("OPENSEARCH_USE_SSL", "false").strip().lower() in ("true", "1", "yes")
 OPENSEARCH_VERIFY_CERTS = os.getenv("OPENSEARCH_VERIFY_CERTS", "true").strip().lower() in ("true", "1", "yes")
-OPENSEARCH_INDEX = os.getenv("OPENSEARCH_INDEX", "products-v1").strip()
+OPENSEARCH_INDEX = _SHELL_INDEX or os.getenv("OPENSEARCH_INDEX", "products-v1").strip()
 OPENSEARCH_POOL_MAXSIZE = max(1, int(os.getenv("OPENSEARCH_POOL_MAXSIZE", "20")))
 
 # MongoDB Configuration

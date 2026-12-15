@@ -1,5 +1,10 @@
-from nlp_utils import get_word_variants, apply_synonyms
+from nlp_utils import get_word_variants, apply_synonyms, COMPOUND_SPLITS
 from config import TARGET_STORE_IDS
+from taxonomy_learner import ACCESSORY_SUBCATS, subcat_ids_in_categories, subcat_ids_named
+
+# Health/grocery subcategories, kept out of a search for electronic "tablet"
+_MEDICINE_SUBCATS = sorted(set(subcat_ids_in_categories("health", "medicin", "pharma", "grocery"))
+                           | set(subcat_ids_named("health", "medicin", "supplement", "vitamin", "ayurved")))
 
 # ---------------------------------------------------------------------------
 # Hard-exclude accessory suffix terms when query is a CORE PRODUCT search.
@@ -348,14 +353,21 @@ def build_search_query_dsl(
         _must_toks = [non_numeric_prod[0], non_numeric_prod[-1]] if (len(non_numeric_prod) >= 6 and non_numeric_prod[-1] != non_numeric_prod[0]) else non_numeric_prod[:2]
         for nnt in _must_toks:
             if len(nnt) >= 3:
-                must_clauses.append({
+                word_clause = {
                     "multi_match": {
                         "query": nnt,
                         "fields": ["title^8", "brand^5"],
                         "fuzziness": "AUTO" if (_allow_fuzzy and len(nnt) >= 4) else 0,
                         "prefix_length": 2,
                     }
-                })
+                }
+                # "powerbank" must also match titles that say "Power Bank"
+                phrases = sorted(v for v in get_word_variants(nnt) if " " in v and v.replace(" ", "") in COMPOUND_SPLITS)
+                if phrases:
+                    word_clause = {"bool": {"should": [word_clause] + [
+                        {"match_phrase": {"title": {"query": p, "boost": 8.0}}} for p in phrases
+                    ], "minimum_should_match": 1}}
+                must_clauses.append(word_clause)
 
         msm_value = "100%" if len(product_tokens) <= 2 else ("3<45%" if len(product_tokens) >= 6 else "2<75%")
         must_clauses.append({
@@ -392,8 +404,11 @@ def build_search_query_dsl(
 
     # Data-driven hardware price floor learned from OpenSearch subcategory price distribution
     q_tok_set_lower = {t.lower() for t in q_tokens}
-    if not is_accessory_intent and effective_min_p is None and effective_max_p is None and learned_price_floor and learned_price_floor > 0:
-        filter_clauses.append({"range": {"price": {"gte": learned_price_floor}}})
+    # With "under X", scale the floor down (at most 40% of X) instead of dropping it: keeps junk
+    # (Rs 99 passes, toy phones, adaptors) out while still showing the cheap end of the range.
+    if not is_accessory_intent and effective_min_p is None and learned_price_floor and learned_price_floor > 0:
+        floor = learned_price_floor if effective_max_p is None else min(learned_price_floor, 0.4 * effective_max_p)
+        filter_clauses.append({"range": {"price": {"gte": floor}}})
 
     # Exclude generic non-hardware noise (toys, cleaners, stickers, vibration pads) when searching core hardware/appliances
     if not is_accessory_intent and is_core_hardware:
@@ -406,17 +421,7 @@ def build_search_query_dsl(
     if not is_accessory_intent and any(tok in ("tablet", "tablets") for tok in q_tok_set_lower):
         med_terms = {"medicine", "medicines", "capsule", "capsules", "vitamin", "vitamins", "ayurvedic", "herbal", "syrup", "supplement", "supplements", "chlorine", "camphor", "dishwasher", "mg", "mcg"}
         if not q_tok_set_lower.intersection(med_terms):
-            med_must_not = [
-                {"wildcard": {"category_name.raw": "*health*"}},
-                {"wildcard": {"category_name.raw": "*medicin*"}},
-                {"wildcard": {"category_name.raw": "*pharma*"}},
-                {"wildcard": {"category_name.raw": "*grocery*"}},
-                {"wildcard": {"subcategory_name.raw": "*health*"}},
-                {"wildcard": {"subcategory_name.raw": "*medicin*"}},
-                {"wildcard": {"subcategory_name.raw": "*supplement*"}},
-                {"wildcard": {"subcategory_name.raw": "*vitamin*"}},
-                {"wildcard": {"subcategory_name.raw": "*ayurved*"}},
-            ]
+            med_must_not = [{"terms": {"sub_cat_id": _MEDICINE_SUBCATS}}]
             for mt in ("mg", "mcg", "ayurvedic", "herbal", "vitamin", "capsule", "capsules", "chlorine", "camphor", "dishwasher", "detergent"):
                 med_must_not.append({"term": {"title": mt}})
             filter_clauses.append({"bool": {"must_not": med_must_not}})
@@ -535,6 +540,9 @@ def build_search_query_dsl(
             if acc_words.intersection(q_tok_set) or acc_term in cq_low:
                 continue
             if any(w.rstrip("s") in {qt.rstrip("s") for qt in q_tok_set} for w in acc_words):
+                continue
+            # The query may hold the joined form: "powerbank" asks for "power bank" titles.
+            if " " in acc_term and acc_term.replace(" ", "").rstrip("s") in {qt.rstrip("s") for qt in q_tok_set}:
                 continue
             hard_exclude_clauses.append({"match_phrase": {"title": acc_term}})
 
@@ -812,13 +820,13 @@ def build_autocomplete_dsl(raw_q: str, tokens: list, user_wants_accessory: bool)
     }
 
     if not user_wants_accessory:
-        bool_query["must_not"] = [{"wildcard": {"subcategory_name.raw": "*accessori*"}}]
+        bool_query["must_not"] = [{"terms": {"sub_cat_id": ACCESSORY_SUBCATS}}]
     else:
-        bool_query["filter"] = [{"wildcard": {"subcategory_name.raw": "*accessori*"}}]
+        bool_query["filter"] = [{"terms": {"sub_cat_id": ACCESSORY_SUBCATS}}]
 
     return {
         "size": 60,
-        "_source": ["title", "subcategory_name", "category_name"],
+        "_source": ["title", "sub_cat_id"],
         "query": {
             "bool": bool_query
         }

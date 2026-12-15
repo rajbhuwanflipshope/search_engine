@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 import os
 import sys
 import time
@@ -20,8 +21,10 @@ from config import (
     get_opensearch_client,
     get_mongo_collection,
 )
-from nlp_utils import clean_title, normalize_query
+from nlp_utils import clean_title, normalize_query, RE_TOKENS, STOPWORDS, parse_price_intent
 from search_engine import (
+    has_all_product_words,
+    is_accessory_title,
     search_products,
     suggest_correction,
     build_taxonomy,
@@ -107,6 +110,133 @@ class SearchService:
         if cls._instance is None:
             cls._instance = SearchService()
         return cls._instance
+
+    def _title_lookup(self, raw_query: str, allowed_sids, min_price=None, max_price=None, size: int = 30) -> list:
+        """For a query that looks like a pasted product title, find listings whose titles closely
+        match it as a whole. The engine is tuned for short shopper queries and gets lost in long
+        titles ("... (Viper Green, In the Ear)"), or drops their stopwords ("Too Good To Be True").
+        Returns [(id, hit)] in score order, or [] when the query is not title-like or nothing fits."""
+        toks = RE_TOKENS.findall(raw_query.lower())
+        content = [t for t in toks if t not in STOPWORDS]
+        title_like = len(toks) >= 6 or (len(toks) >= 3 and len(content) * 2 <= len(toks))
+        if not title_like or not content:
+            return []
+        _, q_min_p, q_max_p = parse_price_intent(raw_query)
+        if q_min_p is not None or q_max_p is not None:
+            return []  # "sports jacket for men under 500" is a shopper query, not a title
+        filters = [{"terms": {"sid": [str(s) for s in allowed_sids]}}]
+        if min_price is not None or max_price is not None:
+            rng = {}
+            if min_price is not None:
+                rng["gte"] = float(min_price)
+            if max_price is not None:
+                rng["lte"] = float(max_price)
+            filters.append({"range": {"price": rng}})
+        try:
+            res = self.os_client.search(index=self.index_name, body={
+                "size": size,
+                "_source": ["title", "price", "mrp", "discount", "brand", "sub_cat_id", "sid", "url"],
+                "query": {"bool": {
+                    "should": [
+                        {"match_phrase": {"title": {"query": raw_query, "slop": 3, "boost": 5}}},
+                        {"match": {"title": {"query": raw_query, "minimum_should_match": "60%"}}},
+                    ],
+                    "minimum_should_match": 1,
+                    "filter": filters,
+                }},
+            })
+        except Exception as e:
+            logger.debug(f"title lookup skipped: {e}")
+            return []
+        hits = res.get("hits", {}).get("hits", [])
+        if not hits:
+            return []
+
+        q_words = set(content)
+        q_is_acc = is_accessory_title(re.split(r"[\(\[\|,]|\bwith\b|\bwithout\b", raw_query.lower(), maxsplit=1)[0])
+
+        def coverage(title):
+            t_words = set(RE_TOKENS.findall((title or "").lower()))
+            t_text = f" {' '.join(RE_TOKENS.findall((title or '').lower()))} "
+            found = sum(1 for w in q_words if w in t_words or w.rstrip("s") in t_words
+                        or f" {w} " in t_text)
+            return found / len(q_words)
+
+        def head(title):
+            # "Galaxy M36 5G Mobile (8GB RAM) | Without Charger" is a phone, not a charger
+            return re.split(r"[\(\[\|,]|\bwith\b|\bwithout\b", (title or "").lower(), maxsplit=1)[0]
+
+        # Up to 8 words reads like a shopper query: every word must be in the title, or
+        # "kids motorcycle for 2-5 years" picks "Kids School Bags for 2-5 years".
+        # Longer queries are pasted titles, which listings word differently ("60 Hrs" vs
+        # "upto 60 hours"), so most of the words are enough.
+        strict = len(toks) <= 8
+        # Numbers and spec codes ("4k", "1080p", "5km") are optional; real words are not,
+        # except that 5+ words may miss one ("milton water bottle 1 litre black colour").
+        shopping_words = {"offer", "offers", "sale", "deal", "deals", "best", "latest", "new", "original",
+                          "cheap", "buy", "online", "price", "prices", "rate", "discount", "lowest"}
+        words = [w for w in content if not any(c.isdigit() for c in w) and w not in shopping_words]
+        allowed_missing = 1 if len(words) >= 5 else 0
+
+        def has_words(title):
+            missing = sum(1 for w in words if not has_all_product_words(title, [w]))
+            return missing <= allowed_missing
+
+        out = []
+        for h in hits:
+            title = h.get("_source", {}).get("title")
+            if not q_is_acc and is_accessory_title(head(title)):
+                continue  # never promote a cover for a pasted phone title
+            ok = has_words(title) if strict else coverage(title) >= 0.65
+            if ok:
+                out.append((str(h["_id"]), h))
+        return out
+
+    @staticmethod
+    def _lookup_categories(lookup: list) -> set:
+        """Categories of the title-lookup matches: each one that holds at least a quarter of them
+        (a book listed under Grocery by one store does not drag Grocery in)."""
+        counts = {}
+        for _, h in lookup:
+            sc = str(h.get("_source", {}).get("sub_cat_id") or "")
+            if sc:
+                counts[sc] = counts.get(sc, 0) + 1
+        total = sum(counts.values())
+        return {sc for sc, n in counts.items() if n >= 0.25 * total}
+
+    def _similar_in_categories(self, like_ids: list, cats: set, allowed_sids, exclude: set, size: int) -> list:
+        """Products similar to the matched listings (more_like_this on their titles), from the same categories."""
+        if not like_ids or not cats or size <= 0:
+            return []
+        try:
+            res = self.os_client.search(index=self.index_name, body={
+                "size": size + len(exclude),
+                "_source": ["title", "price", "mrp", "discount", "brand", "sub_cat_id", "sid", "url"],
+                "query": {"bool": {
+                    "must": [{"more_like_this": {
+                        "fields": ["title"],
+                        "like": [{"_index": self.index_name, "_id": i} for i in like_ids],
+                        "min_term_freq": 1, "min_doc_freq": 2, "max_query_terms": 25,
+                        "minimum_should_match": "20%",
+                    }}],
+                    "filter": [
+                        {"terms": {"sub_cat_id": sorted(cats)}},
+                        {"terms": {"sid": [str(s) for s in allowed_sids]}},
+                    ],
+                }},
+            })
+        except Exception as e:
+            logger.debug(f"similar-products fill skipped: {e}")
+            return []
+        out = []
+        for h in res.get("hits", {}).get("hits", []):
+            hid = str(h["_id"])
+            if hid not in exclude:
+                out.append((hid, h))
+                exclude.add(hid)
+            if len(out) >= size:
+                break
+        return out
 
     def search(
         self,
@@ -292,7 +422,7 @@ class SearchService:
                         body={
                             "size": (limit - len(valid_product_ids)) + 20,
                             "query": _bf_dsl_q,
-                            "_source": ["product_id", "title", "price", "mrp", "discount", "brand", "category_name", "subcategory_name", "sub_cat_id", "sid", "url"],
+                            "_source": ["title", "price", "mrp", "discount", "brand", "sub_cat_id", "sid", "url"],
                         },
                     )
                     for _bh in _bf_res.get("hits", {}).get("hits", []):
@@ -308,9 +438,48 @@ class SearchService:
                     pass
 
         # Move hits missing the query head noun (_head_miss == 1) after backfill hits
-        _head_ok = [pid for pid in valid_product_ids if not hit_map.get(pid, ({}, {}))[0].get("_head_miss")]
-        _head_bad = [pid for pid in valid_product_ids if hit_map.get(pid, ({}, {}))[0].get("_head_miss")]
-        valid_product_ids = _head_ok + _head_bad
+        # ...but accessory fillers (engine stage 3B) always stay last: "samsung s24" must list
+        # Galaxy S24 phones before S24 covers even when the phones were flagged _head_miss.
+        _hit = lambda pid: hit_map.get(pid, ({}, {}))[0]
+        _acc_fill = [pid for pid in valid_product_ids if _hit(pid).get("_acc_fill")]
+        _rest = [pid for pid in valid_product_ids if not _hit(pid).get("_acc_fill")]
+        # Extra combos (fetch_product_combos) never get a head-noun check, so they must not count as
+        # head matches: "32gb ram" put car stereos ("2GB/32GB RAM & ROM") above every 32GB RAM desktop.
+        _extra_combo = lambda pid: bool(_hit(pid).get("_extra_combo"))
+        _combos_last = [pid for pid in _rest if _extra_combo(pid)]
+        _rest = [pid for pid in _rest if not _extra_combo(pid)]
+        _head_ok = [pid for pid in _rest if not _hit(pid).get("_head_miss")]
+        _head_bad = [pid for pid in _rest if _hit(pid).get("_head_miss")]
+        _rest = _head_ok + _head_bad + _combos_last
+        if _acc_fill:
+            _q_toks = [t for t in RE_TOKENS.findall(clean_q.lower())]
+            _title = lambda pid: hit_map.get(pid, ({}, {}))[1].get("title")
+            _full = [pid for pid in _rest if has_all_product_words(_title(pid), _q_toks)]
+            _weak = [pid for pid in _rest if not has_all_product_words(_title(pid), _q_toks)]
+            valid_product_ids = _full + _acc_fill + _weak
+        else:
+            valid_product_ids = _rest
+
+        # Pasted product titles ("similar products"): listings that closely match the whole title go first.
+        if sort_option == "Relevance (Default)":
+            lookup = self._title_lookup(raw_query, effective_allowed_sids, min_price, max_price)
+            if lookup:
+                for _lid, _lhit in lookup:
+                    hit_map[_lid] = (_lhit, _lhit.get("_source", {}))
+                _lookup_ids = [lid for lid, _ in lookup]
+                _seen = set(_lookup_ids)
+                # The rest must come from the matched product's category: after the book
+                # "Too Good To Be True", other books, not "TRUE Bong" (matched on "true").
+                _cats = self._lookup_categories(lookup)
+                _sub = lambda pid: str(hit_map.get(pid, ({}, {}))[1].get("sub_cat_id") or "")
+                _same_cat = [p for p in valid_product_ids if p not in _seen and _sub(p) in _cats]
+                valid_product_ids = _lookup_ids + _same_cat
+                if len(valid_product_ids) < limit:
+                    _seen.update(_same_cat)
+                    for _sid, _shit in self._similar_in_categories(
+                            _lookup_ids[:5], _cats, effective_allowed_sids, _seen, limit - len(valid_product_ids)):
+                        hit_map[_sid] = (_shit, _shit.get("_source", {}))
+                        valid_product_ids.append(_sid)
 
         final_ids = valid_product_ids[:limit]
 
@@ -370,8 +539,9 @@ class SearchService:
                         mrp=_safe_float(doc_mrp),
                         discount=_safe_float(src_obj.get("discount")),
                         brand=doc_brand,
-                        category_name=src_obj.get("category_name"),
-                        subcategory_name=src_obj.get("subcategory_name"),
+                        # names are not stored in the index; look them up from sub_cat_id
+                        category_name=self.taxonomy.get(str(src_obj.get("sub_cat_id")), {}).get("cat_name"),
+                        subcategory_name=self.taxonomy.get(str(src_obj.get("sub_cat_id")), {}).get("sub_cat_name"),
                         sub_cat_id=str(src_obj.get("sub_cat_id")) if src_obj.get("sub_cat_id") is not None else None,
                         sid=doc_sid_int,
                         store_name=store_label,
@@ -407,8 +577,9 @@ class SearchService:
         refresh: bool = True,
     ) -> IndexResponse:
         """
-        Idempotently indexes a batch of products directly into OpenSearch products-v1.
-        Auto-fills category_name and subcategory_name from taxonomy if omitted.
+        Idempotently indexes a batch of products directly into the OpenSearch index.
+        category_name/subcategory_name in the request are accepted but not stored:
+        names are looked up from sub_cat_id when results are returned.
         """
         from opensearchpy import helpers
 
@@ -431,16 +602,8 @@ class SearchService:
                 continue
 
             sub_id = str(item.sub_cat_id).strip() if item.sub_cat_id is not None else ""
-            cat_name = item.category_name
-            sub_name = item.subcategory_name
-
-            # Auto-infer category & subcategory names from taxonomy if missing
-            if sub_id and sub_id in self.taxonomy:
-                t_meta = self.taxonomy[sub_id]
-                if not cat_name:
-                    cat_name = t_meta.get("cat_name")
-                if not sub_name:
-                    sub_name = t_meta.get("sub_cat_name")
+            if sub_id.endswith(".0"):
+                sub_id = sub_id[:-2]
 
             price_val = None
             if item.price is not None:
@@ -449,13 +612,12 @@ class SearchService:
                 except (ValueError, TypeError):
                     pass
 
+            # product_id and category names are not stored: _id is the product id,
+            # and names come from the taxonomy by sub_cat_id.
             doc_source = {
-                "product_id": pid,
                 "title": item.title.strip(),
                 "category": str(item.category).strip() if item.category is not None else "",
                 "sub_cat_id": sub_id,
-                "subcategory_name": sub_name or "",
-                "category_name": cat_name or "",
                 "price": price_val,
                 "brand": item.brand.strip() if item.brand else None,
             }

@@ -1,0 +1,1804 @@
+{
+  "cases": [
+    {
+      "q": "note book",
+      "want": [
+        "notebook",
+        "note book"
+      ],
+      "ban": [
+        "laptop"
+      ],
+      "note": "paper notebook, not laptop"
+    },
+    {
+      "q": "notebook",
+      "want": [
+        "notebook",
+        "note book"
+      ],
+      "ban": [
+        "laptop"
+      ],
+      "note": "paper notebook, not laptop"
+    },
+    {
+      "q": "classmate notebook",
+      "want": [
+        "classmate"
+      ]
+    },
+    {
+      "q": "hp notebook",
+      "want": [
+        "laptop",
+        "notebook"
+      ],
+      "need": [
+        "hp"
+      ],
+      "note": "computer context -> laptop"
+    },
+    {
+      "q": "notebook i5 8gb ram",
+      "want": [
+        "laptop",
+        "notebook"
+      ],
+      "need": [
+        "i5"
+      ]
+    },
+    {
+      "q": "foot ball",
+      "want": [
+        "football"
+      ],
+      "ban": [
+        "pump",
+        "wristband"
+      ],
+      "note": "compound join"
+    },
+    {
+      "q": "football",
+      "want": [
+        "football"
+      ],
+      "ban": [
+        "pump",
+        "wristband"
+      ]
+    },
+    {
+      "q": "suite case",
+      "want": [
+        "suitcase",
+        "trolley",
+        "luggage"
+      ],
+      "ban": [
+        "folio",
+        "cover"
+      ],
+      "note": "compound join"
+    },
+    {
+      "q": "head phone",
+      "want": [
+        "headphone",
+        "headset"
+      ],
+      "ban": [
+        "pouch",
+        "holder",
+        "keychain",
+        "key chain"
+      ],
+      "note": "compound join"
+    },
+    {
+      "q": "sun glasses",
+      "want": [
+        "sunglass",
+        "sun glass"
+      ],
+      "ban": [
+        "cloth",
+        "microfiber"
+      ]
+    },
+    {
+      "q": "tooth brush",
+      "want": [
+        "toothbrush",
+        "tooth brush"
+      ]
+    },
+    {
+      "q": "doodh",
+      "want": [
+        "milk",
+        "doodh"
+      ],
+      "note": "hindi synonym"
+    },
+    {
+      "q": "smart watch",
+      "want": [
+        "smartwatch",
+        "smart watch",
+        "watch"
+      ],
+      "ban": [
+        "strap for",
+        "replacement strap",
+        "charger",
+        "protector",
+        "guard",
+        "case for"
+      ]
+    },
+    {
+      "q": "smartwatch",
+      "want": [
+        "smartwatch",
+        "smart watch",
+        "watch"
+      ],
+      "ban": [
+        "strap for",
+        "replacement strap",
+        "charger",
+        "protector",
+        "guard",
+        "case for"
+      ]
+    },
+    {
+      "q": "smart watch for man",
+      "want": [
+        "smartwatch",
+        "smart watch",
+        "watch"
+      ],
+      "ban": [
+        "strap for",
+        "replacement strap",
+        "charger",
+        "protector",
+        "guard",
+        "case for"
+      ]
+    },
+    {
+      "q": "smart watch for boys",
+      "want": [
+        "smartwatch",
+        "smart watch",
+        "watch"
+      ],
+      "ban": [
+        "strap for",
+        "replacement strap",
+        "charger",
+        "protector",
+        "guard",
+        "case for"
+      ]
+    },
+    {
+      "q": "watch for man",
+      "want": [
+        "watch"
+      ],
+      "ban": [
+        "strap",
+        "women",
+        "box"
+      ]
+    },
+    {
+      "q": "casio watch for man",
+      "want": [
+        "watch",
+        "edifice",
+        "g shock",
+        "mtp",
+        "analog",
+        "digital"
+      ],
+      "min": 4,
+      "need": [
+        "casio"
+      ],
+      "ban": [
+        "printer",
+        "calculator"
+      ],
+      "known": "non-watch Casio products (label printer) in top 5"
+    },
+    {
+      "q": "iphone 15",
+      "need": [
+        "iphone 15"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "protector",
+        "charger",
+        "cable"
+      ]
+    },
+    {
+      "q": "iphone 16",
+      "need": [
+        "iphone 16"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "protector",
+        "charger",
+        "cable"
+      ]
+    },
+    {
+      "q": "iphone 16 pro max",
+      "need": [
+        "iphone 16 pro max"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "protector"
+      ]
+    },
+    {
+      "q": "iphone 16pro max",
+      "need": [
+        "iphone 16 pro max"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "protector"
+      ]
+    },
+    {
+      "q": "i phone16 pro",
+      "need": [
+        "iphone 16 pro"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "protector"
+      ]
+    },
+    {
+      "q": "iphone 17 pro",
+      "need": [
+        "iphone 17 pro"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "protector"
+      ]
+    },
+    {
+      "q": "iphone 15 128gb",
+      "need": [
+        "iphone 15",
+        "128"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass"
+      ]
+    },
+    {
+      "q": "i phone15pro",
+      "need": [
+        "iphone 15 pro"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass"
+      ]
+    },
+    {
+      "q": "iphone",
+      "want": [
+        "iphone"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "protector",
+        "charger",
+        "cable"
+      ]
+    },
+    {
+      "q": "samsung s24 ultra 5g mobile",
+      "need": [
+        "s24 ultra"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "protector"
+      ]
+    },
+    {
+      "q": "s24fe",
+      "need": [
+        "s24 fe"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass"
+      ]
+    },
+    {
+      "q": "samsung galaxy z fold 7",
+      "want": [
+        "fold"
+      ],
+      "min": 4,
+      "ban": [
+        "chocolate"
+      ],
+      "note": "no real Fold 7 phone in catalog: nearest Fold models first"
+    },
+    {
+      "q": "oneplus nord 3",
+      "need": [
+        "nord 3"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "protector"
+      ]
+    },
+    {
+      "q": "poco x7 pro 5g",
+      "need": [
+        "poco x7 pro"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass"
+      ]
+    },
+    {
+      "q": "sumsung mobile",
+      "need": [
+        "samsung"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass"
+      ],
+      "note": "typo"
+    },
+    {
+      "q": "phone",
+      "want": [
+        "gb",
+        "phone",
+        "mobile",
+        "5g",
+        "4g",
+        "smartphone"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "tempered",
+        "glass",
+        "charger",
+        "cable",
+        "holder",
+        "stand"
+      ]
+    },
+    {
+      "q": "mobile",
+      "want": [
+        "gb",
+        "phone",
+        "mobile",
+        "5g",
+        "4g",
+        "smartphone"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "tempered",
+        "glass",
+        "charger",
+        "cable",
+        "holder",
+        "stand"
+      ]
+    },
+    {
+      "q": "mobile phone under 20000",
+      "want": [
+        "gb",
+        "phone",
+        "mobile",
+        "5g",
+        "4g",
+        "smartphone"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass"
+      ],
+      "min_price": 3000,
+      "max_price": 20000
+    },
+    {
+      "q": "phone under 15k",
+      "want": [
+        "gb",
+        "phone",
+        "mobile",
+        "5g",
+        "4g",
+        "smartphone"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass"
+      ],
+      "min_price": 500,
+      "max_price": 15000
+    },
+    {
+      "q": "phone under 10k",
+      "want": [
+        "gb",
+        "phone",
+        "mobile",
+        "5g",
+        "4g",
+        "smartphone"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass"
+      ],
+      "min_price": 500,
+      "max_price": 10000
+    },
+    {
+      "q": "laptop",
+      "want": [
+        "laptop",
+        "macbook",
+        "notebook",
+        "chromebook"
+      ],
+      "ban": [
+        "bag",
+        "sleeve",
+        "stand",
+        "skin",
+        "keyboard",
+        "cooling"
+      ],
+      "min_price": 8000
+    },
+    {
+      "q": "laptop under 20000 price",
+      "want": [
+        "laptop",
+        "chromebook",
+        "notebook"
+      ],
+      "min_price": 8000,
+      "max_price": 20000
+    },
+    {
+      "q": "laptop under 35000",
+      "want": [
+        "laptop",
+        "chromebook",
+        "notebook"
+      ],
+      "min_price": 8000,
+      "max_price": 35000
+    },
+    {
+      "q": "macbook air m4",
+      "need": [
+        "macbook air",
+        "m4"
+      ],
+      "ban": [
+        "case",
+        "cover",
+        "sleeve",
+        "skin"
+      ]
+    },
+    {
+      "q": "laptop bag",
+      "want": [
+        "bag",
+        "backpack",
+        "sleeve"
+      ]
+    },
+    {
+      "q": "earbuds",
+      "want": [
+        "earbud",
+        "buds",
+        "tws",
+        "airdopes",
+        "earphone"
+      ],
+      "ban": [
+        "case",
+        "cover",
+        "tips",
+        "cleaning"
+      ]
+    },
+    {
+      "q": "ear buds wireless",
+      "want": [
+        "earbud",
+        "buds",
+        "tws",
+        "airdopes",
+        "earphone"
+      ],
+      "ban": [
+        "case",
+        "cover",
+        "tips"
+      ]
+    },
+    {
+      "q": "earbuds under 1000",
+      "want": [
+        "earbud",
+        "buds",
+        "tws",
+        "airdopes",
+        "earphone"
+      ],
+      "min_price": 200,
+      "max_price": 1000
+    },
+    {
+      "q": "earbuds under 300",
+      "want": [
+        "earbud",
+        "buds",
+        "tws",
+        "earphone"
+      ],
+      "max_price": 300
+    },
+    {
+      "q": "headphones bluetooth wireless",
+      "want": [
+        "headphone",
+        "headset"
+      ],
+      "ban": [
+        "stand",
+        "holder",
+        "pouch",
+        "case"
+      ]
+    },
+    {
+      "q": "bluetooth speakers wireless",
+      "want": [
+        "speaker"
+      ]
+    },
+    {
+      "q": "speaker bluetooth wireless",
+      "want": [
+        "speaker"
+      ]
+    },
+    {
+      "q": "airpods",
+      "want": [
+        "airpods",
+        "earbuds",
+        "buds"
+      ],
+      "min": 3
+    },
+    {
+      "q": "power bank 20000mah fast charging",
+      "want": [
+        "power bank",
+        "powerbank"
+      ],
+      "need": [
+        "20000"
+      ]
+    },
+    {
+      "q": "shoes",
+      "want": [
+        "shoe",
+        "sneaker",
+        "trainer"
+      ]
+    },
+    {
+      "q": "shoes under 500 rs",
+      "want": [
+        "shoe",
+        "sneaker",
+        "slipper",
+        "sandal",
+        "trainer"
+      ],
+      "max_price": 500,
+      "note": "rs stripped from price query"
+    },
+    {
+      "q": "shoes under 1000",
+      "want": [
+        "shoe",
+        "sneaker",
+        "trainer"
+      ],
+      "max_price": 1000
+    },
+    {
+      "q": "shoes for men sports",
+      "want": [
+        "shoe",
+        "sneaker",
+        "trainer"
+      ],
+      "ban": [
+        "women"
+      ]
+    },
+    {
+      "q": "shoes for woman",
+      "want": [
+        "shoe",
+        "sneaker",
+        "trainer",
+        "heel",
+        "sandal"
+      ],
+      "ban": [
+        "for men",
+        "mens "
+      ]
+    },
+    {
+      "q": "shoes between 1000 and 2000",
+      "want": [
+        "shoe",
+        "sneaker",
+        "trainer"
+      ],
+      "min_price": 1000,
+      "max_price": 2000
+    },
+    {
+      "q": "nike shoes for man",
+      "want": [
+        "shoe",
+        "sneaker",
+        "trainer"
+      ],
+      "need": [
+        "nike"
+      ],
+      "ban": [
+        "women"
+      ]
+    },
+    {
+      "q": "nike",
+      "need": [
+        "nike"
+      ]
+    },
+    {
+      "q": "shose",
+      "want": [
+        "shoe",
+        "sneaker"
+      ],
+      "note": "typo"
+    },
+    {
+      "q": "jeans for man",
+      "want": [
+        "jean"
+      ],
+      "ban": [
+        "women",
+        "girl"
+      ]
+    },
+    {
+      "q": "hoodies for man",
+      "want": [
+        "hood",
+        "sweatshirt"
+      ],
+      "ban": [
+        "women",
+        "girl"
+      ]
+    },
+    {
+      "q": "jackets for men stylish latest",
+      "want": [
+        "jacket"
+      ],
+      "ban": [
+        "women",
+        "girl"
+      ]
+    },
+    {
+      "q": "t shirt for men under 500",
+      "want": [
+        "t shirt",
+        "tshirt",
+        "tee",
+        "polo"
+      ],
+      "ban": [
+        "women"
+      ],
+      "max_price": 500
+    },
+    {
+      "q": "female dress",
+      "want": [
+        "dress",
+        "gown",
+        "kurta"
+      ],
+      "ban": [
+        "for men",
+        "mens "
+      ]
+    },
+    {
+      "q": "saree",
+      "want": [
+        "saree",
+        "sari"
+      ]
+    },
+    {
+      "q": "perfume for man",
+      "want": [
+        "perfume",
+        "eau de",
+        "edp",
+        "edt",
+        "parfum",
+        "deo"
+      ]
+    },
+    {
+      "q": "trimmer men beard",
+      "want": [
+        "trimmer"
+      ]
+    },
+    {
+      "q": "cycle",
+      "want": [
+        "cycle",
+        "bicycle"
+      ],
+      "ban": [
+        "light",
+        "bell",
+        "lock",
+        "stand",
+        "pump"
+      ]
+    },
+    {
+      "q": "cycle for boys 12 to 15 years",
+      "want": [
+        "cycle",
+        "bicycle"
+      ],
+      "ban": [
+        "light",
+        "bell",
+        "lock",
+        "pump"
+      ]
+    },
+    {
+      "q": "gear cycle",
+      "want": [
+        "cycle",
+        "bicycle"
+      ],
+      "ban": [
+        "light",
+        "bell",
+        "lock",
+        "pump"
+      ]
+    },
+    {
+      "q": "electric cycle",
+      "want": [
+        "electric",
+        "e cycle",
+        "e bike",
+        "ebike"
+      ],
+      "min": 3
+    },
+    {
+      "q": "cycle light",
+      "want": [
+        "light",
+        "lamp"
+      ]
+    },
+    {
+      "q": "gym kit",
+      "want": [
+        "gym",
+        "dumbbell",
+        "fitness",
+        "workout",
+        "exercise"
+      ],
+      "min": 4
+    },
+    {
+      "q": "drone",
+      "want": [
+        "drone"
+      ],
+      "ban": [
+        "propeller",
+        "battery for",
+        "blade"
+      ]
+    },
+    {
+      "q": "dron",
+      "want": [
+        "drone"
+      ],
+      "note": "typo"
+    },
+    {
+      "q": "drone camera 4k",
+      "want": [
+        "drone",
+        "quadcopter",
+        "take off",
+        "flight"
+      ],
+      "ban": [
+        "propeller",
+        "battery for"
+      ]
+    },
+    {
+      "q": "remote control car",
+      "want": [
+        "car",
+        "rc"
+      ],
+      "ban": [
+        "battery",
+        "charger"
+      ]
+    },
+    {
+      "q": "ps5",
+      "want": [
+        "ps5",
+        "playstation 5",
+        "playstation5"
+      ]
+    },
+    {
+      "q": "cricket bat",
+      "want": [
+        "bat"
+      ],
+      "ban": [
+        "grip",
+        "cover"
+      ]
+    },
+    {
+      "q": "badminton racket for men",
+      "want": [
+        "racket",
+        "racquet"
+      ]
+    },
+    {
+      "q": "guitar",
+      "want": [
+        "guitar"
+      ],
+      "min": 4,
+      "ban": [
+        "string",
+        "capo",
+        "pick",
+        "strap"
+      ]
+    },
+    {
+      "q": "washing machine",
+      "want": [
+        "washing machine"
+      ],
+      "ban": [
+        "cover",
+        "stand",
+        "trolley"
+      ]
+    },
+    {
+      "q": "refrigerator",
+      "want": [
+        "refrigerator",
+        "fridge"
+      ],
+      "ban": [
+        "cover",
+        "stand",
+        "magnet",
+        "bottle",
+        "mat"
+      ]
+    },
+    {
+      "q": "fridge",
+      "want": [
+        "refrigerator",
+        "fridge"
+      ],
+      "ban": [
+        "cover",
+        "stand",
+        "magnet",
+        "bottle",
+        "mat"
+      ]
+    },
+    {
+      "q": "refridgerator",
+      "want": [
+        "refrigerator",
+        "fridge"
+      ],
+      "note": "typo"
+    },
+    {
+      "q": "ac",
+      "want": [
+        "air conditioner",
+        "ac"
+      ],
+      "ban": [
+        "cover",
+        "remote",
+        "stand"
+      ],
+      "min_price": 12000
+    },
+    {
+      "q": "washing powder",
+      "want": [
+        "detergent",
+        "washing powder"
+      ]
+    },
+    {
+      "q": "dishwasher",
+      "want": [
+        "dishwasher",
+        "dish washer"
+      ],
+      "ban": [
+        "detergent",
+        "salt",
+        "tablet",
+        "rinse"
+      ]
+    },
+    {
+      "q": "tv 32",
+      "want": [
+        "tv",
+        "television"
+      ],
+      "need": [
+        "32"
+      ],
+      "ban": [
+        "stand",
+        "mount",
+        "remote",
+        "cover"
+      ]
+    },
+    {
+      "q": "water bottle",
+      "want": [
+        "bottle"
+      ]
+    },
+    {
+      "q": "bottel",
+      "want": [
+        "bottle"
+      ],
+      "note": "typo"
+    },
+    {
+      "q": "water heater rod",
+      "want": [
+        "immersion",
+        "rod",
+        "heater"
+      ]
+    },
+    {
+      "q": "study table",
+      "want": [
+        "table",
+        "desk"
+      ]
+    },
+    {
+      "q": "school bag for boys",
+      "want": [
+        "bag",
+        "backpack"
+      ]
+    },
+    {
+      "q": "pencil box for kids",
+      "want": [
+        "pencil box",
+        "pencil case",
+        "geometry box",
+        "compass box"
+      ]
+    },
+    {
+      "q": "air fryer",
+      "want": [
+        "air fryer",
+        "airfryer"
+      ],
+      "ban": [
+        "paper",
+        "liner",
+        "parchment"
+      ]
+    },
+    {
+      "q": "gas stove",
+      "want": [
+        "gas stove",
+        "burner",
+        "cooktop",
+        "gas"
+      ]
+    },
+    {
+      "q": "mixer grinder",
+      "want": [
+        "mixer",
+        "grinder"
+      ],
+      "ban": [
+        "jar",
+        "blade",
+        "coupler"
+      ]
+    },
+    {
+      "q": "साइकिल",
+      "want": [
+        "cycle",
+        "bicycle"
+      ]
+    },
+    {
+      "q": "ड्रोन",
+      "want": [
+        "drone"
+      ]
+    },
+    {
+      "q": "fisher price toys",
+      "want": [
+        "fisher price",
+        "fisher-price"
+      ],
+      "min": 3,
+      "note": "'price' is only stripped when the query has a price filter"
+    },
+    {
+      "q": "iphone15promax",
+      "need": [
+        "iphone 15 pro max"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass"
+      ],
+      "note": "glued model name"
+    },
+    {
+      "q": "galaxy z flip6",
+      "want": [
+        "flip 6",
+        "flip6"
+      ],
+      "min": 4,
+      "note": "no Flip 6 phone in catalog: model accessories are the best match, not Galaxy chocolate"
+    },
+    {
+      "q": "mobile under 5000",
+      "want": [
+        "gb",
+        "phone",
+        "mobile",
+        "5g",
+        "4g",
+        "smartphone"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "toy"
+      ],
+      "min_price": 1000,
+      "max_price": 5000,
+      "note": "floor scaled to 40% of max, not 4422-5000"
+    },
+    {
+      "q": "laptop under 15000",
+      "want": [
+        "laptop",
+        "chromebook",
+        "notebook"
+      ],
+      "ban": [
+        "discount pass",
+        "adaptor",
+        "adapter",
+        "charger"
+      ],
+      "min_price": 5000,
+      "max_price": 15000,
+      "note": "scaled price floor keeps Rs 99 passes out"
+    },
+    {
+      "q": "tv under 15000",
+      "want": [
+        "tv",
+        "television"
+      ],
+      "ban": [
+        "stand",
+        "mount",
+        "remote",
+        "cover"
+      ],
+      "min_price": 5000,
+      "max_price": 15000
+    },
+    {
+      "q": "juta",
+      "want": [
+        "shoe",
+        "sneaker",
+        "sandal",
+        "slipper",
+        "chappal",
+        "boot"
+      ],
+      "min": 4,
+      "note": "Hinglish"
+    },
+    {
+      "q": "ghadi",
+      "want": [
+        "watch"
+      ],
+      "min": 4,
+      "note": "Hinglish"
+    },
+    {
+      "q": "remote control car kitne ki milegi",
+      "want": [
+        "car",
+        "rc"
+      ],
+      "min": 4,
+      "note": "Hinglish filler"
+    },
+    {
+      "q": "स्मार्ट वॉच",
+      "want": [
+        "smartwatch",
+        "smart watch",
+        "watch"
+      ],
+      "min": 4,
+      "note": "Hindi script"
+    },
+    {
+      "q": "iphone 14 on flipkart",
+      "need": [
+        "iphone 14"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "plant"
+      ],
+      "note": "store name removed"
+    },
+    {
+      "q": "vivo t4x 5+g",
+      "need": [
+        "t4x"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass"
+      ],
+      "note": "5+g typing junk"
+    },
+    {
+      "q": "amazon echo",
+      "want": [
+        "echo"
+      ],
+      "min": 4,
+      "note": "amazon kept as brand before echo/kindle/fire"
+    },
+    {
+      "q": "guiter",
+      "want": [
+        "guitar"
+      ],
+      "min": 4,
+      "note": "typo"
+    },
+    {
+      "q": "sutkes",
+      "want": [
+        "suitcase",
+        "trolley",
+        "luggage"
+      ],
+      "min": 4,
+      "note": "Hinglish spelling"
+    },
+    {
+      "q": "drop",
+      "want": [
+        "drop"
+      ],
+      "min": 4,
+      "note": "real word must not be 'corrected'"
+    },
+    {
+      "q": "nike shose for men",
+      "want": [
+        "shoe",
+        "sneaker"
+      ]
+    },
+    {
+      "q": "samsung s24",
+      "want": [
+        "s24"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "protector"
+      ],
+      "note": "phones before accessory fillers"
+    },
+    {
+      "q": "oppo reno 14",
+      "need": [
+        "reno 14"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass"
+      ],
+      "note": "phones before accessory fillers"
+    },
+    {
+      "q": "oneplus nord ce 5",
+      "want": [
+        "nord ce"
+      ],
+      "ban": [
+        "cover",
+        "case",
+        "glass"
+      ],
+      "note": "no Nord CE 5 phone in catalog: other Nord CE phones before covers"
+    },
+    {
+      "q": "ps5 pro console",
+      "want": [
+        "ps5",
+        "playstation"
+      ],
+      "ban": [
+        "stand",
+        "bag",
+        "sticker",
+        "decal"
+      ],
+      "known": "knock-off 'GS5 Pro' consoles rank alongside the real PS5 Pro"
+    },
+    {
+      "q": "iphone 16 cover",
+      "want": [
+        "cover",
+        "case"
+      ],
+      "note": "accessory intent still returns accessories"
+    },
+    {
+      "q": "mobile cover",
+      "want": [
+        "cover",
+        "case"
+      ]
+    },
+    {
+      "q": "ps5 games playstation",
+      "want": [
+        "ps5",
+        "ps 5"
+      ],
+      "min": 3,
+      "note": "model code counts in ordering"
+    },
+    {
+      "q": "pendrive 256 gb",
+      "want": [
+        "256"
+      ],
+      "min": 4,
+      "note": "2+ digit numbers count in ordering"
+    },
+    {
+      "q": "d20 smart watch",
+      "want": [
+        "d20"
+      ],
+      "note": "stage-3B real products are not accessory fillers"
+    },
+    {
+      "q": "katana sword demon slayer",
+      "want": [
+        "katana",
+        "sword"
+      ],
+      "min": 2
+    },
+    {
+      "q": "ipad 11th generation",
+      "want": [
+        "ipad"
+      ],
+      "min": 4,
+      "ban": [
+        "cover",
+        "case",
+        "glass",
+        "guard"
+      ],
+      "note": "iPads before covers"
+    },
+    {
+      "q": "dyson v8",
+      "want": [
+        "v8"
+      ],
+      "min": 4
+    },
+    {
+      "q": "mens jewellery rings green stone",
+      "want": [
+        "ring",
+        "jewellery",
+        "jewelry"
+      ],
+      "ban": [
+        "aquarium"
+      ]
+    },
+    {
+      "q": "drone under 1000 rs",
+      "want": [
+        "drone"
+      ],
+      "min": 4,
+      "max_price": 1000,
+      "ban": [
+        "motor",
+        "esc",
+        "glass",
+        "standoff"
+      ],
+      "note": "price after number; category must not lock to PC components",
+      "known": "a motor/propeller pack can reach rank 5 among cheap drones"
+    },
+    {
+      "q": "power bank",
+      "want": [
+        "power bank",
+        "powerbank"
+      ],
+      "min": 5,
+      "note": "titles say 'Power Bank' (two words)"
+    },
+    {
+      "q": "smart watch for men",
+      "want": [
+        "smart watch",
+        "smartwatch"
+      ],
+      "min": 4,
+      "note": "two-word 'Smart Watch' titles must match"
+    },
+    {
+      "q": "pen drive 64gb",
+      "want": [
+        "pen drive",
+        "pendrive",
+        "flash drive"
+      ],
+      "min": 4
+    },
+    {
+      "q": "boAt Airdopes 131 with upto 60 hours and ASAP Charge Bluetooth (Viper Green, In the Ear)",
+      "top": 2,
+      "need": [
+        "airdopes",
+        "131"
+      ],
+      "note": "pasted title"
+    },
+    {
+      "q": "Boat Energyshroom Pb331 Magnacharge 10000 Mah Power Bank 22.5 Wired Charging & 15 W Wireless Charging Dual Port Type A & C Fast Charging 12 Layer Smart Ic Protection Purple",
+      "top": 2,
+      "need": [
+        "pb331"
+      ],
+      "note": "pasted title"
+    },
+    {
+      "q": "Havells 1200mm Ambrose BLDC Motor Ceiling Fan | Remote Controlled, High Air Delivery Fan | 5 Star Rated, Upto 60% Energy Saving, 2 Year Warranty | (Pack of 1, Pearl White Wood)",
+      "top": 2,
+      "need": [
+        "havells",
+        "ambrose"
+      ],
+      "note": "pasted title"
+    },
+    {
+      "q": "Too Good To Be True",
+      "need": [],
+      "note": "stopword-heavy title; results after the book must stay in Books, not 'TRUE Bong'",
+      "top": 10,
+      "min": 8,
+      "want": [
+        "good",
+        "true",
+        "book",
+        "novel",
+        "paperback",
+        "stories"
+      ],
+      "ban": [
+        "bong",
+        "pipe",
+        "hookah"
+      ]
+    },
+    {
+      "need": [],
+      "top": 10,
+      "min": 9,
+      "ban": [
+        "shower cap",
+        "diaper",
+        "car shampoo",
+        "dry shampoo",
+        "floor",
+        "dog",
+        "pet"
+      ],
+      "q": "baby shampoo",
+      "want": [
+        "shampoo"
+      ],
+      "note": "'babies' variant leaked past the demographic guard and locked Baby care (diapers, shower caps) instead of Baby grooming"
+    },
+    {
+      "need": [],
+      "top": 10,
+      "min": 9,
+      "ban": [
+        "shower cap",
+        "diaper",
+        "car shampoo",
+        "dry shampoo",
+        "floor",
+        "dog",
+        "pet"
+      ],
+      "q": "baby lotion",
+      "want": [
+        "lotion"
+      ],
+      "note": "same demographic-variant bug as baby shampoo"
+    },
+    {
+      "q": "32gb ram",
+      "need": [],
+      "top": 10,
+      "min": 10,
+      "want": [
+        "ram",
+        "memory",
+        "ddr",
+        "dimm"
+      ],
+      "ban": [
+        "ssd",
+        "processor",
+        "windows",
+        "intel core",
+        "core i",
+        "ryzen",
+        "monitor",
+        "android"
+      ],
+      "note": "RAM-stick query: memory modules only, never computers that have that much RAM (ram_search.py)"
+    },
+    {
+      "q": "16gb ram",
+      "need": [],
+      "top": 10,
+      "min": 10,
+      "want": [
+        "ram",
+        "memory",
+        "ddr",
+        "dimm"
+      ],
+      "ban": [
+        "ssd",
+        "processor",
+        "windows",
+        "intel core",
+        "core i",
+        "ryzen",
+        "monitor",
+        "android"
+      ],
+      "note": "RAM-stick query: memory modules only, never computers that have that much RAM (ram_search.py)"
+    },
+    {
+      "q": "laptop ram 8gb",
+      "need": [],
+      "top": 10,
+      "min": 10,
+      "want": [
+        "ram",
+        "memory",
+        "ddr",
+        "dimm"
+      ],
+      "ban": [
+        "ssd",
+        "processor",
+        "windows",
+        "intel core",
+        "core i",
+        "ryzen",
+        "monitor",
+        "android"
+      ],
+      "note": "RAM-stick query: memory modules only, never computers that have that much RAM (ram_search.py)"
+    },
+    {
+      "q": "ddr4 ram",
+      "need": [],
+      "top": 10,
+      "min": 10,
+      "want": [
+        "ram",
+        "memory",
+        "ddr",
+        "dimm"
+      ],
+      "ban": [
+        "ssd",
+        "processor",
+        "windows",
+        "intel core",
+        "core i",
+        "ryzen",
+        "monitor",
+        "android"
+      ],
+      "note": "RAM-stick query: memory modules only, never computers that have that much RAM (ram_search.py)"
+    },
+    {
+      "q": "16gb ram laptop",
+      "need": [],
+      "top": 10,
+      "min": 7,
+      "want": [
+        "laptop",
+        "notebook"
+      ],
+      "ban": [
+        "sodimm",
+        "so-dimm",
+        "memory module"
+      ],
+      "note": "names a device: laptops with 16GB RAM, not RAM sticks"
+    },
+    {
+      "q": "inverter",
+      "need": [],
+      "top": 10,
+      "min": 10,
+      "want": [
+        "inverter"
+      ],
+      "ban": [
+        " ton ",
+        "split",
+        "washing",
+        "welding",
+        "stabilizer",
+        "refrigerator"
+      ],
+      "note": "'inverter' is also an AC/washer/welder feature word: home inverters only (product_rules.py)"
+    },
+    {
+      "q": "inverter for home",
+      "need": [],
+      "top": 10,
+      "min": 10,
+      "want": [
+        "inverter"
+      ],
+      "ban": [
+        " ton ",
+        "split",
+        "washing",
+        "welding",
+        "stabilizer",
+        "refrigerator"
+      ],
+      "note": "'inverter' is also an AC/washer/welder feature word: home inverters only (product_rules.py)"
+    },
+    {
+      "q": "luminous inverter",
+      "need": [],
+      "top": 10,
+      "min": 10,
+      "want": [
+        "inverter"
+      ],
+      "ban": [
+        " ton ",
+        "split",
+        "washing",
+        "welding",
+        "stabilizer",
+        "refrigerator"
+      ],
+      "note": "'inverter' is also an AC/washer/welder feature word: home inverters only (product_rules.py)"
+    },
+    {
+      "q": "solar inverter",
+      "need": [],
+      "top": 10,
+      "min": 9,
+      "want": [
+        "solar"
+      ],
+      "ban": [
+        " ton ",
+        "split",
+        "washing",
+        "welding",
+        "stabilizer",
+        "refrigerator"
+      ],
+      "note": "'inverter' is also an AC/washer/welder feature word: home inverters only (product_rules.py)"
+    },
+    {
+      "q": "inverter ac",
+      "need": [],
+      "top": 10,
+      "min": 7,
+      "want": [
+        "ac",
+        "air conditioner",
+        "split",
+        "window"
+      ],
+      "ban": [
+        "sine wave",
+        "home ups"
+      ],
+      "note": "'inverter ac' is an AC: the inverter rule must not fire"
+    }
+  ]
+}

@@ -8,3 +8,7 @@ Search/.env
 popularity_checkpoint.json
 .DS_Store
 
+sync_checkpoint.json
+logs/
+tests/regression_baseline.json
+tests/eval_reports/

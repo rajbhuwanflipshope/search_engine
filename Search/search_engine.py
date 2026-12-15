@@ -23,6 +23,7 @@ from taxonomy_learner import (
     mine_accessory_vocabulary,
     mine_popular_brands,
     build_taxonomy as learner_build_taxonomy,
+    NON_PRIMARY_SUBCATS,
 )
 from query_builder import build_search_query_dsl
 
@@ -80,6 +81,39 @@ def _is_catalog_brand(os_client, index_name: str, phrase: str) -> bool:
         return is_b
     except Exception:
         return False
+
+
+# Words that make a stage-3B filler an accessory (ranked after real products). Stage 3B also
+# returns real products ("IMMUTABLE D20 SmartWatch"); those must not be pushed down.
+_ACC_FILL_WORDS = frozenset({
+    "cover", "covers", "case", "cases", "glass", "tempered", "guard", "protector", "film", "skin", "skins",
+    "strap", "straps", "charger", "chargers", "cable", "cables", "adapter", "adaptor", "stand", "holder",
+    "mount", "pouch", "sleeve", "filter", "filters", "hose", "replacement", "compatible", "decal", "sticker",
+    "stickers", "bumper", "lens", "spare", "nozzle", "attachment", "attachments", "refill", "tips",
+    "panel", "housing", "lcd", "digitizer", "frame", "flex", "ribbon", "keypad",
+})
+
+
+def is_accessory_title(title: str) -> bool:
+    return bool(_ACC_FILL_WORDS.intersection(RE_TOKENS.findall((title or "").lower())))
+
+
+def has_all_product_words(title: str, q_tokens: list) -> bool:
+    """True if the title contains every query word: words (plural-tolerant), model codes ("ps5",
+    "v8", "d20") and numbers of 2+ digits ("256", "16"). Single letters and single digits
+    ("z", "6") are ignored, so the nearest models of the same line still count."""
+    words = [t.lower() for t in q_tokens
+             if len(t) >= 2 and t.lower() not in STOPWORDS and (not t.isdigit() or len(t) >= 2)]
+    if not words:
+        return True
+    t_list = RE_TOKENS.findall((title or "").lower())
+    t_words, t_text = set(t_list), f" {' '.join(t_list)} "
+
+    def _has(w):
+        vs = get_word_variants(w)
+        return w in t_words or bool(vs & t_words) or any(" " in v and f" {v} " in t_text for v in vs)
+
+    return all(_has(w) for w in words)
 
 
 def _safe_float(val, default=None):
@@ -178,10 +212,7 @@ def resolve_subcat_from_catalog(os_client, clean_q: str, q_tokens: list, index_n
         return None
     try:
         must_not_clauses = [
-            {"wildcard": {"subcategory_name.raw": "*accessori*"}},
-            {"wildcard": {"subcategory_name.raw": "*decor*"}},
-            {"wildcard": {"subcategory_name.raw": "*furnish*"}},
-            {"wildcard": {"subcategory_name.raw": "*bag*"}},
+            {"terms": {"sub_cat_id": NON_PRIMARY_SUBCATS}},  # accessories, decor, furnishing, bags
             {"term": {"title": "safe"}},
             {"term": {"title": "cover"}},
             {"term": {"title": "covers"}},
@@ -238,11 +269,18 @@ def resolve_subcat_from_catalog(os_client, clean_q: str, q_tokens: list, index_n
         }
         if top_sid in ("701", "1107", "1102", "805") and not set(q_tokens).intersection(non_grocery_markers):
             for b in valid_buckets[:3]:
-                if str(b["key"]) == "701" and b.get("doc_count", 0) >= 3:
+                # Grocery must hold a real share of the matches, not a handful
+                # (e.g. "air fryer": 61 grocery items vs 3,567 cooking tools).
+                if str(b["key"]) == "701" and b.get("doc_count", 0) >= max(3, 0.3 * top_count):
                     return "701"
 
         # Only lock into a single subcategory if it clearly dominates (>55% of top-5 hits)
-        if total_bucket_docs > 0 and (top_count / total_bucket_docs) >= 0.55:
+        # ...and also holds a real share of ALL matches, including the skipped Others/Toys buckets.
+        # Otherwise a minor category wins by elimination: "drone" -> PC components (423 of 9,142
+        # drone titles) once Others and Toys are skipped, which locked the search to drone motors.
+        all_bucket_docs = sum(b.get("doc_count", 0) for b in buckets)
+        if (total_bucket_docs > 0 and (top_count / total_bucket_docs) >= 0.55
+                and top_count >= 0.25 * all_bucket_docs):
             return top_sid
         return None
     except Exception:
@@ -297,7 +335,10 @@ def resolve_query_intent(query_str: str, taxonomy_index: list, os_client=None, i
         # Never let a demographic token alone (e.g. "men" in "lubes for men") lock into an unrelated category like "Men ethnicwear"
         non_demo_ordered = [t for t in raw_tokens if t not in STOPWORDS and t != matched_demo_t]
         if detected_demo and non_demo_ordered:
-            non_demo_overlap = core_overlap - {detected_demo, detected_demo + "s", matched_demo_t or ""}
+            # All variants of the demographic word: "baby" also expands to "babies", which used to
+            # survive here and lock "baby shampoo" into Baby care (diapers) instead of Baby grooming.
+            demo_forms = {detected_demo, detected_demo + "s"} | (get_word_variants(matched_demo_t) if matched_demo_t else set())
+            non_demo_overlap = core_overlap - demo_forms
             if not non_demo_overlap:
                 continue
 
@@ -353,7 +394,10 @@ def resolve_query_intent(query_str: str, taxonomy_index: list, os_client=None, i
         best_score = 30
     elif os_client and intent_type == "CORE_PRODUCT":
         # Dynamic discovery from live catalog distributions for brand / model queries
-        discovered_sub = resolve_subcat_from_catalog(os_client, cleaned, list(content_tokens), index_name=index_name)
+        # Query order, not set order: the vote uses the first words, and set order changes per process
+        # (PYTHONHASHSEED), which flipped "oneplus nord ce 5" between phones and covers on restart.
+        ordered_content = [t for t in dict.fromkeys(raw_tokens) if t in content_tokens]
+        discovered_sub = resolve_subcat_from_catalog(os_client, cleaned, ordered_content, index_name=index_name)
         if discovered_sub:
             sub_name_disc = (taxonomy.get(discovered_sub, {}).get("sub_cat_name") or "").lower() if taxonomy else ""
             # Don't lock "women pants" into "Women ethnicwear" (kurta sets)
@@ -498,7 +542,13 @@ def suggest_correction(os_client, query_str: str, index_name: str = OPENSEARCH_I
                 is_omission = (len(opt_t) - len(clean_token) >= 2) and (opt_t[:1] == clean_token[:1]) and (opt_t[-1:] == clean_token[-1:])
                 eff_min_sc = 0.58 if (cur_freq < 5 and is_omission) else (0.65 if len(clean_token) == 3 else 0.72)
                 if sc >= eff_min_sc and sug_freq >= min_f and (cur_freq < 30 or sug_freq > cur_freq * 5):
-                    adj = sc + (0.05 if opt_t[-1:] == clean_token[-1:] else 0.0)
+                    # Tie-breakers between equally close candidates: how common the word is in the
+                    # catalog ("shose" -> shoes 231k, not shore 272), and whether it simply completes
+                    # what was typed ("dron" -> drone, not drop).
+                    adj = (sc
+                           + (0.05 if opt_t[-1:] == clean_token[-1:] else 0.0)
+                           + 0.03 * math.log10(sug_freq + 1)
+                           + (0.1 if opt_t.startswith(clean_token) and len(opt_t) - len(clean_token) <= 2 else 0.0))
                     if adj > best_rank:
                         best_rank = adj
                         best_opt = opt
@@ -593,7 +643,7 @@ def assign_hit_metadata(hit_obj: dict, query: str, clean_q: str):
     src_map["same_title_count"] = max(total_cnt, 1)
     src_map["same_title_products"] = [
         {
-            "product_id": str(ih.get("_source", {}).get("product_id", "")),
+            "product_id": str(ih.get("_id") or ih.get("_source", {}).get("product_id", "")),
             "price": ih.get("_source", {}).get("price"),
             "sub_cat_id": str(ih.get("_source", {}).get("sub_cat_id", "")),
             "title": ih.get("_source", {}).get("title", ""),
@@ -756,13 +806,13 @@ def post_process_search_hits(
             if is_compatibility_stuffed(t_lower, q_tokens, unwanted_acc_set):
                 continue
 
-            if not is_accessory_intent and effective_max_p is None:
+            if not is_accessory_intent:
                 p_flt = _safe_float(src.get("price"))
                 if p_flt is not None:
-                    learned_floor = subcat_info.get("learned_price_floor")
+                    learned_floor = subcat_info.get("learned_price_floor") or (1000 if sub_id in core_device_subcats else None)
+                    if learned_floor and effective_max_p is not None:
+                        learned_floor = min(learned_floor, 0.4 * effective_max_p)
                     if learned_floor and p_flt < learned_floor:
-                        continue
-                    elif not learned_floor and sub_id in core_device_subcats and p_flt < 1000:
                         continue
 
             sub_demo = subcat_info.get("demographic")
@@ -854,8 +904,11 @@ def post_process_search_hits(
             _COLOR_WORDS = {"red", "black", "white", "blue", "green", "gold", "silver", "pink", "brown", "grey", "gray", "yellow", "orange", "purple", "beige"}
             _non_brand_t_toks = t_tokens - b_toks
             _check_q_toks = [qt for qt in q_tokens if len(qt) >= 2 and qt != detected_demo]
+            _t_text = f" {' '.join(RE_TOKENS.findall(t_lower))} "
             _exact = all(
                 bool(get_word_variants(qt).intersection(_non_brand_t_toks if (qt in _COLOR_WORDS and qt in b_toks and not b_toks.issubset(set(q_tokens))) else doc_all_toks))
+                # "smartwatch" is matched by a title that says "Smart Watch"
+                or any(" " in v and f" {v} " in _t_text for v in get_word_variants(qt))
                 for qt in _check_q_toks
             ) if _check_q_toks else True
             hit["_exact_match"] = _exact
@@ -1001,8 +1054,7 @@ def fetch_product_combos(
             }
         },
         "_source": [
-            "id", "product_id", "title", "price", "mrp", "discount",
-            "category", "category_name", "sub_cat_id", "subcategory_name",
+            "title", "price", "mrp", "discount", "category", "sub_cat_id",
             "brand", "sid", "url", "rating", "rating_count", "popularity"
         ]
     }
@@ -1027,7 +1079,7 @@ def fetch_product_combos(
             p_val = src.get("price")
             if is_core_hardware and p_val is not None:
                 p_flt = float(p_val)
-                if any(tok in ("laptop", "laptops", "notebook") for tok in q_tokens) and p_flt < 8000:
+                if any(tok in ("laptop", "laptops") for tok in q_tokens) and p_flt < 8000:
                     continue
                 elif any(tok in ("tablet", "tablets", "ipad") for tok in q_tokens) and p_flt < 2500:
                     continue
@@ -1161,8 +1213,7 @@ def search_products(
         "query": final_query,
         "sort": sort_criteria,
         "_source": [
-            "id", "product_id", "title", "price", "mrp", "discount",
-            "category", "category_name", "sub_cat_id", "subcategory_name",
+            "title", "price", "mrp", "discount", "category", "sub_cat_id",
             "brand", "sid", "url", "rating", "rating_count", "popularity"
         ]
     }
@@ -1183,7 +1234,7 @@ def search_products(
                 "name": "same_title_listings",
                 "size": 5,
                 "sort": [{"price": "asc"}],
-                "_source": ["id", "product_id", "price", "sub_cat_id", "sid", "url", "title"]
+                "_source": ["price", "sub_cat_id", "sid", "url", "title"]
             }
         }
 
@@ -1426,6 +1477,8 @@ def search_products(
                         existing_ids.add(ah_id)
                     existing_titles.add(ah_t)
                     ah["is_backfill"] = True
+                    if is_accessory_title(ah.get("_source", {}).get("title")):
+                        ah["_acc_fill"] = True  # accessory filler: ranked after real products
                     ah["_tier"] = 2
                     ah["_score"] = min_primary_score * 0.65 * ((ah.get("_score") or 1.0) / max_acc_s)
                     filtered_hits.append(ah)
@@ -1542,6 +1595,7 @@ def search_products(
                 for c in extra_combos:
                     assign_hit_metadata(c, query, clean_q)
                     c["is_combo"] = True
+                    c["_extra_combo"] = True  # fetched separately: scored on another scale, kept last
                     c["_source"]["match_badge"] = "📦 COMBO / BUNDLE"
                     c["_source"]["match_badge_color"] = "#c2410c"
                     c["_source"]["match_badge_bg"] = "#ffedd5"
@@ -1720,9 +1774,13 @@ def search_products(
                 pass
 
     if sort_by not in ("Price: Low to High", "Price: High to Low"):
+        # Extra combos (fetch_product_combos) stay after the products: they come from their own phrase
+        # query, whose scores are on a higher scale ("32gb ram": car stereos with "2GB/32GB RAM & ROM"
+        # outranked every 32GB RAM desktop). Not every is_combo: "headphones with mic" is one too.
         filtered_hits.sort(
             key=lambda x: (
                 1 if x.get("_exact_match", True) else 0,
+                0 if x.get("_extra_combo") else 1,
                 1 - x.get("_head_miss", 0),
                 2 - x.get("_price_outlier", 0),
                 x.get("_score") or 0.0,
@@ -1810,6 +1868,7 @@ def search_products(
             filtered_hits.sort(
                 key=lambda x: (
                     0 if x.get("_exact_match", True) else 1,
+                    1 if x.get("_extra_combo") else 0,
                     x.get("_head_miss", 0),
                     x.get("_price_outlier", 0),
                     -(x.get("_score") or 0.0),
@@ -1817,6 +1876,17 @@ def search_products(
                     not bool(x.get("_has_pop", False)),
                 )
             )
+
+    # Accessory fillers (stage 3B) go after every real product, whichever stage found that
+    # product: "oppo reno 14" must list all Reno 14 phones before Reno 14 covers.
+    # Order: products with all query words > accessory fillers for that model > weaker matches
+    # ("galaxy z flip 6" with no Flip 6 phone in the catalog: Flip 6 covers, not Galaxy chocolate).
+    if not is_accessory_intent and sort_by not in ("Price: Low to High", "Price: High to Low"):
+        _acc = [h for h in filtered_hits if h.get("_acc_fill")]
+        _non = [h for h in filtered_hits if not h.get("_acc_fill")]
+        _full = [h for h in _non if has_all_product_words(h.get("_source", {}).get("title"), q_tokens)]
+        _weak = [h for h in _non if not has_all_product_words(h.get("_source", {}).get("title"), q_tokens)]
+        filtered_hits = _full + _acc + _weak
 
     if limit:
         filtered_hits = filtered_hits[:limit]

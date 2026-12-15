@@ -55,7 +55,7 @@ PRICE_PATTERNS = [
 ]
 
 _NON_PRICE_RANGE_UNITS_RE = re.compile(
-    r'^\s*(?:year|years|yr|yrs|month|months|mo|day|days|week|weeks|inch|inches|in|cm|mm|m|ft|feet|kg|g|gm|gms|gram|grams|mg|ml|l|litre|litres|liter|liters|gb|tb|mb|hz|khz|mhz|ghz|watt|watts|w|v|volt|volts|amp|amps|mah|pcs|pc|pack|packs|piece|pieces|size|uk|us|eu|ton|tons|star|stars|gen|core|cores|seater|pin|pins|ply|tier|tiers|layer|layers|way|band|gauge)\b',
+    r'^\s*(?:%|(?:percent|hour|hours|hr|hrs|h|min|mins|minute|minutes|sec|secs|km|kmph|mph|people|persons|person|times|x|year|years|yr|yrs|month|months|mo|day|days|week|weeks|inch|inches|in|cm|mm|m|ft|feet|kg|g|gm|gms|gram|grams|mg|ml|l|litre|litres|liter|liters|gb|tb|mb|hz|khz|mhz|ghz|watt|watts|w|v|volt|volts|amp|amps|mah|pcs|pc|pack|packs|piece|pieces|size|uk|us|eu|ton|tons|star|stars|gen|core|cores|seater|pin|pins|ply|tier|tiers|layer|layers|way|band|gauge)\b)',
     re.I,
 )
 
@@ -112,6 +112,7 @@ _RAW_SYNONYMS = [
     (r'\bnose\b(?=\s+(?:earbud|earbuds|bud|buds|tws|watch|smartwatch|neckband|headphone|speaker|air\s*buds))', 'noise'),
     (r'\bfire\s*-?\s*boltt?\b',          'fire boltt'),
     (r'\bone\s+plus\b',                   'oneplus'),
+    (r'\bi\s+phone',                       'iphone'),
     (r'\ballen\s*solly\b',                'allen solly'),
     (r'\bvan\s*heusen\b',                 'van heusen'),
     (r'\bpeter\s*england\b',              'peter england'),
@@ -119,6 +120,19 @@ _RAW_SYNONYMS = [
     (r'\bheadphon[e]?\b',                 'headphone'),
     (r'\bcharg[e]?r\b',                   'charger'),
     (r'\bphon[e]?\b(?!\s*case)',          'phone'),
+
+    # --- Hinglish / phonetic spellings -> catalog words ---
+    (r'\b(?:juta|joota|joote|jootey|jutey)\b', 'shoes'),
+    (r'\b(?:ghadi|ghari|gadi\s+hath|ghadiyan)\b', 'watch'),
+    (r'\b(?:mobail|mobaile|mobal)\b',     'mobile'),
+    (r'\b(?:sutkes|sootcase|sutcase|sutkesh)\b', 'suitcase'),
+    (r'\b(?:huddi|hudi|hoodi)\b',          'hoodie'),
+    (r'\b(?:manja|manjha|manjaa)\b',       'kite thread'),
+    (r'\b(?:bacch?on|bacch?e|bachcha|bachche)\b', 'kids'),
+    (r'\b(?:aurat|mahila|mahilaon)\b',     'women'),
+    (r'\b(?:aadmi|mard|purush)\b',         'men'),
+    (r'\b(?:ladki|ladkiyon)\b',            'girls'),
+    (r'\b(?:ladka|ladkon|ladke)\b',        'boys'),
 
     # --- product-name synonyms (variant → canonical) ---
     (r'\bwashing\s+powder\b',             'detergent powder'),  # expand to canonical
@@ -131,7 +145,11 @@ _RAW_SYNONYMS = [
     (r'\bmobile\b',                        'smartphone'),
     (r'\bcell\s*phone\b',                  'smartphone'),
     (r'\blaptop\s+bag\b',                  'laptop sleeve bag'),
-    (r'\bnotebook\b',                      'laptop'),
+    # 'notebook' means a laptop only with computer context (hp notebook, notebook i5 8gb ram);
+    # on its own ('notebook', 'note book', 'classmate notebook') it is a paper notebook.
+    (r'\b((?:hp|dell|lenovo|asus|acer|msi|apple|macbook|thinkpad|ideapad|vivobook|zenbook|pavilion|inspiron|vostro|chromebook|i3|i5|i7|i9|ryzen|celeron|pentium|intel|amd|ram|ssd|hdd|gaming|windows|processor|gen|computer)\b.*?)\bnotebook\b',  r'\1laptop'),
+    (r'\bnotebook\b(?=.*\b(?:hp|dell|lenovo|asus|acer|msi|apple|macbook|thinkpad|ideapad|vivobook|zenbook|pavilion|inspiron|vostro|chromebook|i3|i5|i7|i9|ryzen|celeron|pentium|intel|amd|ram|ssd|hdd|gaming|windows|processor|gen|computer)\b)',  'laptop'),
+    (r'\bnotebook\b(?=\s*\d+\s*(?:gb|tb)\b)',  'laptop'),
     (r'\bearphone[s]?\b',                  'earphone'),
     (r'\bear\s*bud[s]?\b',                 'earbuds'),
     (r'\btrue\s*wireless\b',               'tws earphone'),
@@ -139,6 +157,32 @@ _RAW_SYNONYMS = [
     (r'\bspecs\b',                         'eyeglasses'),
     (r'\bchasma\b',                        'eyeglasses'),
 ]
+
+_HINDI_WORDS = {
+    "ड्रोन": "drone", "साइकिल": "cycle", "साईकिल": "cycle", "मोबाइल": "mobile", "मोबाईल": "mobile",
+    "फोन": "phone", "फ़ोन": "phone", "घड़ी": "watch", "घडी": "watch", "घाडी़": "watch", "घाडी": "watch",
+    "स्मार्ट": "smart", "वॉच": "watch", "वाच": "watch", "आरसी": "rc", "कार": "car", "स्पीकर": "speaker",
+    "जूते": "shoes", "जूता": "shoes", "शूज": "shoes", "शूज़": "shoes", "रनिंग": "running",
+    "स्पोर्ट्स": "sports", "नाईकी": "nike", "नाइकी": "nike", "सिम": "sim", "कार्ड": "card",
+    "लैपटॉप": "laptop", "हेडफोन": "headphone", "ईयरबड्स": "earbuds", "साड़ी": "saree", "साडी": "saree",
+    "कुर्ता": "kurta", "कुर्ती": "kurti", "बैग": "bag", "टीवी": "tv", "फ्रिज": "fridge", "जैकेट": "jacket",
+    "शर्ट": "shirt", "टीशर्ट": "tshirt", "गिटार": "guitar", "बल्ला": "bat", "खिलौना": "toy",
+    "खिलौने": "toys", "बच्चों": "kids", "बच्चे": "kids", "लड़कों": "boys", "लड़कियों": "girls",
+    "पुरुष": "men", "महिला": "women", "चश्मा": "eyeglasses", "पतंग": "kite", "हेलीकॉप्टर": "helicopter",
+    "वाली": "", "वाला": "", "वाले": "", "क्लिप": "clip", "हैंड": "hand", "जिओ": "jio", "जिओचा": "jio", "कैमरा": "camera", "चार्जर": "charger",
+}
+_HINDI_ORDER = sorted(_HINDI_WORDS, key=len, reverse=True)
+_HAS_DEVANAGARI = re.compile(r'[\u0900-\u097F]')
+
+
+def transliterate_hindi(text: str) -> str:
+    if not _HAS_DEVANAGARI.search(text):
+        return text
+    for w in _HINDI_ORDER:
+        if w in text:
+            text = text.replace(w, f" {_HINDI_WORDS[w]} ")
+    return text
+
 
 # Pre-compile all synonym patterns once at import time
 for _pat, _repl in _RAW_SYNONYMS:
@@ -153,11 +197,27 @@ _SHOPPING_FLUFF_RE = re.compile(
 )
 
 
+_HINGLISH_FILLER_RE = re.compile(
+    r'\b(?:kitne|kitna|kitni|milegi|milega|milta|chahiye|dikhao|batao|wala|wali|wale|'
+    r'ke\s+liye|ka\s+price|ki\s+price|ka\s+rate|kya|hai|hain|mein|aur|ka|ki|ke|kaa)\b',
+    re.I,
+)
+_STORE_NAME_RE = re.compile(
+    r'\b(?:on|from|in|at)?\s*(?:flipkart|amazon(?!\s+(?:echo|kindle|fire|alexa|basics|brand))|meesho|myntra|ajio|croma|jiomart|tata\s*cliq|reliance\s+digital)\b',
+    re.I,
+)
+
+
 def strip_shopping_fluff(text: str) -> str:
     """Remove conversational / subjective shopping modifiers ('best', 'cheap', 'buy online') unless they leave the query empty."""
     cleaned = _SHOPPING_FLUFF_RE.sub(' ', text)
     cleaned = re.sub(r'\s+', ' ', cleaned).strip()
     return cleaned if cleaned else text
+
+
+_RE_PROMAX = re.compile(r'\bpromax\b', re.I)
+_RE_MODEL_SUFFIX = re.compile(r'\b([a-z]*\d{1,3})(promax|pro|max|plus|ultra|mini|fe|lite|neo)\b', re.I)
+_RE_FOLD_FLIP = re.compile(r'\b(z)?\s*(fold|flip)\s*(\d{1,2})\b', re.I)
 
 
 def apply_synonyms(text: str) -> str:
@@ -171,11 +231,28 @@ def clean_and_normalize_text(text: str) -> str:
     """Normalize text to lowercase, strip shopping fluff, apply synonym expansion, correct high-frequency speech/spelling substitutions, and merge detached alphanumeric model tokens."""
     if not text:
         return ""
-    t = text.lower().strip()
+    t = transliterate_hindi(text.lower().strip())
+    # Typing junk: "5+g" -> "5g", "128+gb" -> "128gb", "1000+0" -> "10000", "10k+" -> "10k", "100₹" -> "100"
+    t = re.sub(r'(\d)\+0\b', r'\g<1>0', t)
+    t = re.sub(r'(\d)\+(?=[a-z])', r'\1', t)
+    t = re.sub(r'(\d)\+(?=\s|$)', r'\1', t)
+    t = t.replace('₹', ' ')
+    # Hinglish filler ("kitne ki milegi", "ke liye", "wala") and store names ("iphone 14 on flipkart")
+    t = _HINGLISH_FILLER_RE.sub(' ', t)
+    if len(t.split()) >= 2:
+        t = _STORE_NAME_RE.sub(' ', t)
+        # "iphone 14 price": a price question, not a product word (but keep "fisher price")
+        if 'fisher' not in t:
+            t = re.sub(r'\b(?:price|prices|rate|cost)\b', ' ', t)
+    t = re.sub(r'\s+', ' ', t).strip()
     # Strip conversational shopping fluff ("best", "cheap", "buy online", etc.)
     t = strip_shopping_fluff(t)
     # Apply synonym / compound-word expansion
     t = apply_synonyms(t)
+    # Split glued model names: "16pro" -> "16 pro", "s24fe" -> "s24 fe", "zfold7" -> "z fold 7"
+    t = _RE_MODEL_SUFFIX.sub(r'\1 \2', t)
+    t = _RE_PROMAX.sub('pro max', t)
+    t = _RE_FOLD_FLIP.sub(lambda m: (m.group(1) + ' ' if m.group(1) else '') + m.group(2) + ' ' + m.group(3), t)
     # Merge split alphanumeric model tokens like "16 gb" → "16gb", "s 23" → "s23"
     t = re.sub(r'\b(\d+)\s+([a-z])\b', r'\1\2', t)
     t = re.sub(r'\b([a-z])\s+(\d+)\b', r'\1\2', t)
@@ -215,9 +292,27 @@ def clean_title(t: str) -> str:
     return first_part
 
 
+# Closed compounds that titles often write as two words ("Power Bank 20000mAh").
+# The synonym map joins the user's words, so the two-word form must be accepted as a variant,
+# or those titles cannot match at all. Only pairs where the split form is common in the catalog.
+COMPOUND_SPLITS = {
+    "powerbank": "power bank", "smartwatch": "smart watch", "pendrive": "pen drive",
+    "keychain": "key chain", "facewash": "face wash", "hairdryer": "hair dryer",
+    "earbud": "ear bud", "earbuds": "ear buds", "toothbrush": "tooth brush",
+}
+
+
 def get_word_variants(token: str) -> set:
     """Generate singular, plural, and common e-commerce acronym/synonym forms."""
     t = token.lower()
+    variants = _base_word_variants(t)
+    for v in list(variants):
+        if v in COMPOUND_SPLITS:
+            variants.add(COMPOUND_SPLITS[v])
+    return variants
+
+
+def _base_word_variants(t: str) -> set:
     variants = {t}
     if t in ("tv", "tvs", "television", "televisions"):
         variants.update({"tv", "tvs", "television", "televisions"})
@@ -292,13 +387,18 @@ def parse_price_intent(query_str: str) -> tuple:
                 m = None
         if not m:
             # Under X
+            # ...unless a unit follows: "upto 60 hours", "upto 60% energy saving", "above 5 years"
             m = PRICE_PATTERNS[2].search(q)
+            if m and _NON_PRICE_RANGE_UNITS_RE.match(q[m.end():]):
+                m = None
             if m:
                 max_price = _parse_price_num(m.group(1))
                 q = q[:m.start()] + " " + q[m.end():]
             else:
                 # Above X
                 m = PRICE_PATTERNS[3].search(q)
+                if m and _NON_PRICE_RANGE_UNITS_RE.match(q[m.end():]):
+                    m = None
                 if m:
                     min_price = _parse_price_num(m.group(1))
                     q = q[:m.start()] + " " + q[m.end():]
@@ -307,7 +407,7 @@ def parse_price_intent(query_str: str) -> tuple:
         min_price, max_price = max_price, min_price
 
     if min_price is not None or max_price is not None:
-        q = re.sub(r'(?:^|\s)(?:rupees?|rs\.?|inr|only)(?=\s|$)|/-', ' ', q, flags=re.IGNORECASE)
+        q = re.sub(r'(?:^|\s)(?:rupees?|rs\.?|inr|only|price|prices|priced|cost|range|budget|rate)(?=\s|$)|/-', ' ', q, flags=re.IGNORECASE)
 
     clean_q = re.sub(r'\s+', ' ', q).strip()
     return clean_q, min_price, max_price

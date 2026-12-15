@@ -19,6 +19,7 @@ from Search.popularity_utils import compute_data_popularity
 
 CHECKPOINT_FILE = BASE_DIR / "popularity_checkpoint.json"
 BATCH_SIZE = 2000
+FRESH = "--fresh" in sys.argv
 
 
 def ensure_mapping(os_client):
@@ -37,6 +38,8 @@ def ensure_mapping(os_client):
 
 
 def load_checkpoint():
+    if FRESH and CHECKPOINT_FILE.exists():
+        CHECKPOINT_FILE.unlink()
     if CHECKPOINT_FILE.exists():
         try:
             data = json.loads(CHECKPOINT_FILE.read_text(encoding="utf-8"))
@@ -130,17 +133,17 @@ def main():
             except (TypeError, ValueError):
                 pass
 
-        if pop > 0.0 or r > 0.0 or rc > 0:
-            actions.append({
-                "_op_type": "update",
-                "_index": OPENSEARCH_INDEX,
-                "_id": oid_str,
-                "doc": {
-                    "rating": r,
-                    "rating_count": rc,
-                    "popularity": pop,
-                },
-            })
+        # Always write the values, so products whose popularity fell to 0 are refreshed too.
+        actions.append({
+            "_op_type": "update",
+            "_index": OPENSEARCH_INDEX,
+            "_id": oid_str,
+            "doc": {
+                "rating": r,
+                "rating_count": rc,
+                "popularity": pop,
+            },
+        })
 
         if len(actions) >= BATCH_SIZE:
             helpers.bulk(os_client, actions, raise_on_error=False, request_timeout=60)
@@ -148,14 +151,16 @@ def main():
             actions.clear()
             save_checkpoint(latest_oid, total_updated)
             elapsed = max(time.time() - start_time, 1.0)
-            print(f"Updated {total_updated:,} docs ({int(total_updated / elapsed):,} docs/sec)")
+            print(f"Updated {total_updated:,} docs ({int(total_updated / elapsed):,} docs/sec)", flush=True)
 
     if actions:
         helpers.bulk(os_client, actions, raise_on_error=False, request_timeout=60)
         total_updated += len(actions)
         save_checkpoint(latest_oid, total_updated)
 
-    print(f"Done! Total updated: {total_updated:,}")
+    if CHECKPOINT_FILE.exists():
+        CHECKPOINT_FILE.unlink()  # finished: the next run recomputes every product
+    print(f"Done! Total updated: {total_updated:,}", flush=True)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,65 @@ from nlp_utils import (
 )
 
 
+CATEGORY_NAMES = {
+    "1": "Baby Products", "2": "Books", "3": "Clothing", "4": "Electronics",
+    "5": "Fashion Accessories", "6": "Gaming Accessories", "7": "Grocery",
+    "8": "Grooming", "9": "Health and Fitness", "10": "Home Appliances",
+    "11": "Home and Kitchen", "12": "Laptops and Accessories",
+    "13": "Mobiles and Accessories", "14": "Others", "15": "Sports",
+    "16": "Travel bags", "17": "Automobile accessories",
+}
+SUBCATEGORY_NAMES = {
+    "101": "Baby care", "102": "Baby entertainment", "103": "Baby grooming", "104": "Feeders", "105": "Toys",
+    "201": "Books",
+    "301": "Dresses", "302": "Fabric", "303": "Kids wear", "304": "Leggings", "305": "Maternity wear",
+    "306": "Men ethnicwear", "307": "Men innerwear", "308": "Men jackets", "309": "Men jeans",
+    "310": "Men shirts", "311": "Men shorts", "312": "Men t-shirts", "313": "Men trousers",
+    "314": "Men winterwear", "315": "Skirts", "316": "Women ethnicwear", "317": "Women innerwear",
+    "318": "Women jackets", "319": "Women jeans", "320": "Women shorts", "321": "Women topwear",
+    "322": "Women winterwear",
+    "401": "Camera accessories", "402": "Printer scanner", "403": "Projectors",
+    "404": "Smart wearables", "405": "Speakers", "406": "Tablets",
+    "501": "Belts", "502": "Eyewear", "503": "Headwear", "504": "Heels", "505": "Jewellery",
+    "506": "Kids footwear", "507": "Men ethnic footwear", "508": "Men sandals", "509": "Men shoes",
+    "510": "Men slippers", "511": "Stylist bags", "512": "Wallets", "513": "Watches",
+    "514": "Women ethnic footwear", "515": "Women sandals", "516": "Women shoes", "517": "Women slippers",
+    "601": "Games", "602": "Gaming accessories", "603": "Gaming consoles",
+    "701": "Grocery",
+    "801": "Fragrance", "802": "Hair removal", "803": "Hair stylers", "804": "Makeup", "805": "Skin and body care",
+    "901": "General wellness", "902": "Gym equipments", "903": "Healthcare devices",
+    "904": "Home medical supplies", "905": "Nutrition", "906": "Personal care",
+    "907": "Sexual wellness", "908": "Sippers", "909": "Slimming belt", "910": "Yoga kit",
+    "1001": "AC", "1002": "Chimney", "1003": "Cooking appliance", "1004": "Cooler fans",
+    "1005": "Dish washer", "1006": "Electrical equipments", "1007": "Geyser",
+    "1008": "Refrigerator", "1009": "Room heater", "1010": "Television",
+    "1011": "Washing machine", "1012": "Water purifier",
+    "1101": "Bathroom fittings", "1102": "Cooking tools", "1103": "Decorative items",
+    "1104": "Furnishing", "1105": "Home cleaning", "1106": "Home furniture",
+    "1107": "Home lighting", "1108": "Home others", "1109": "Mandir", "1110": "Wall decor",
+    "1201": "All in one PC", "1202": "Laptops", "1203": "Pc Components", "1204": "Storage devices",
+    "1301": "Mobile accessories", "1302": "Mobile phones", "1303": "Power banks",
+    "1401": "Others", "1501": "Sports", "1601": "Travel bags", "1701": "Automobile accessories",
+}
+
+
+def subcat_ids_named(*parts) -> list:
+    """Subcategory ids whose name contains any of the given lowercase fragments.
+    The index stores only sub_cat_id, so name-based filters are resolved here, once."""
+    return sorted(sid for sid, name in SUBCATEGORY_NAMES.items() if any(p in name.lower() for p in parts))
+
+
+def subcat_ids_in_categories(*parts) -> list:
+    """Subcategory ids whose parent category name contains any of the given lowercase fragments."""
+    cats = {cid for cid, name in CATEGORY_NAMES.items() if any(p in name.lower() for p in parts)}
+    return sorted(sid for sid in SUBCATEGORY_NAMES if str(int(sid) // 100) in cats)
+
+
+# Subcategories that hold add-ons, decor and bags rather than primary products.
+NON_PRIMARY_SUBCATS = subcat_ids_named("accessori", "decor", "furnish", "bag")
+ACCESSORY_SUBCATS = subcat_ids_named("accessori")
+
+
 def mine_core_device_vocabulary(os_client, index_name: str = "products-v1") -> set:
     """
     Dynamically mines core product nouns and brand/model terms from non-accessory subcategories across OpenSearch.
@@ -21,9 +80,12 @@ def mine_core_device_vocabulary(os_client, index_name: str = "products-v1") -> s
             index=index_name,
             body={
                 "size": 0,
-                "aggs": {"subcats": {"terms": {"field": "subcategory_name.raw", "size": 200}}}
+                "aggs": {"subcats": {"terms": {"field": "sub_cat_id", "size": 200}}}
             }
         )
+        # The index stores ids only; the names come from SUBCATEGORY_NAMES.
+        for b in res.get("aggregations", {}).get("subcats", {}).get("buckets", []):
+            b["key"] = SUBCATEGORY_NAMES.get(str(b["key"]), "")
         non_device_descriptors = {
             "and", "the", "for", "with", "case", "cover", "bag", "sleeve",
             "strap", "guard", "skin", "stand", "holder", "sticker", "decal",
@@ -55,8 +117,9 @@ def mine_accessory_vocabulary(os_client, index_name: str = "products-v1", core_d
     try:
         # 1. Diversified stratified sampling across accessory subcats, low-priced misclassified hardware items, and relational prepositions
         subs_to_sample = [
-            {"terms": {"subcategory_name.raw": ["Mobile accessories", "Camera accessories", "Gaming accessories", "Automobile accessories", "Travel bags", "Decorative items"]}},
-            {"bool": {"filter": [{"term": {"subcategory_name.raw": "Laptops"}}, {"range": {"price": {"lt": 1000}}}]}},
+            # Mobile/Camera/Gaming/Automobile accessories, Travel bags, Decorative items
+            {"terms": {"sub_cat_id": ["1301", "401", "602", "1701", "1601", "1103"]}},
+            {"bool": {"filter": [{"term": {"sub_cat_id": "1202"}}, {"range": {"price": {"lt": 1000}}}]}},  # Laptops
             {"match_phrase": {"title": "for"}},
             {"match_phrase": {"title": "compatible with"}}
         ]
@@ -79,12 +142,7 @@ def mine_accessory_vocabulary(os_client, index_name: str = "products-v1", core_d
                 "_source": ["title"],
                 "query": {
                     "bool": {
-                        "must_not": [
-                            {"wildcard": {"subcategory_name.raw": "*accessori*"}},
-                            {"wildcard": {"subcategory_name.raw": "*decor*"}},
-                            {"wildcard": {"subcategory_name.raw": "*furnish*"}},
-                            {"wildcard": {"subcategory_name.raw": "*bag*"}}
-                        ]
+                        "must_not": [{"terms": {"sub_cat_id": NON_PRIMARY_SUBCATS}}]
                     }
                 }
             }
@@ -168,47 +226,6 @@ def build_taxonomy(source, index_name: str = "products-v1") -> tuple:
         core_words = mine_core_device_vocabulary(source, index_name=index_name)
         acc_keywords, discovered_hosts = mine_accessory_vocabulary(source, index_name=index_name, core_device_words=core_words)
         core_words.update(discovered_hosts)
-
-    CATEGORY_NAMES = {
-        "1": "Baby Products", "2": "Books", "3": "Clothing", "4": "Electronics",
-        "5": "Fashion Accessories", "6": "Gaming Accessories", "7": "Grocery",
-        "8": "Grooming", "9": "Health and Fitness", "10": "Home Appliances",
-        "11": "Home and Kitchen", "12": "Laptops and Accessories",
-        "13": "Mobiles and Accessories", "14": "Others", "15": "Sports",
-        "16": "Travel bags", "17": "Automobile accessories",
-    }
-    SUBCATEGORY_NAMES = {
-        "101": "Baby care", "102": "Baby entertainment", "103": "Baby grooming", "104": "Feeders", "105": "Toys",
-        "201": "Books",
-        "301": "Dresses", "302": "Fabric", "303": "Kids wear", "304": "Leggings", "305": "Maternity wear",
-        "306": "Men ethnicwear", "307": "Men innerwear", "308": "Men jackets", "309": "Men jeans",
-        "310": "Men shirts", "311": "Men shorts", "312": "Men t-shirts", "313": "Men trousers",
-        "314": "Men winterwear", "315": "Skirts", "316": "Women ethnicwear", "317": "Women innerwear",
-        "318": "Women jackets", "319": "Women jeans", "320": "Women shorts", "321": "Women topwear",
-        "322": "Women winterwear",
-        "401": "Camera accessories", "402": "Printer scanner", "403": "Projectors",
-        "404": "Smart wearables", "405": "Speakers", "406": "Tablets",
-        "501": "Belts", "502": "Eyewear", "503": "Headwear", "504": "Heels", "505": "Jewellery",
-        "506": "Kids footwear", "507": "Men ethnic footwear", "508": "Men sandals", "509": "Men shoes",
-        "510": "Men slippers", "511": "Stylist bags", "512": "Wallets", "513": "Watches",
-        "514": "Women ethnic footwear", "515": "Women sandals", "516": "Women shoes", "517": "Women slippers",
-        "601": "Games", "602": "Gaming accessories", "603": "Gaming consoles",
-        "701": "Grocery",
-        "801": "Fragrance", "802": "Hair removal", "803": "Hair stylers", "804": "Makeup", "805": "Skin and body care",
-        "901": "General wellness", "902": "Gym equipments", "903": "Healthcare devices",
-        "904": "Home medical supplies", "905": "Nutrition", "906": "Personal care",
-        "907": "Sexual wellness", "908": "Sippers", "909": "Slimming belt", "910": "Yoga kit",
-        "1001": "AC", "1002": "Chimney", "1003": "Cooking appliance", "1004": "Cooler fans",
-        "1005": "Dish washer", "1006": "Electrical equipments", "1007": "Geyser",
-        "1008": "Refrigerator", "1009": "Room heater", "1010": "Television",
-        "1011": "Washing machine", "1012": "Water purifier",
-        "1101": "Bathroom fittings", "1102": "Cooking tools", "1103": "Decorative items",
-        "1104": "Furnishing", "1105": "Home cleaning", "1106": "Home furniture",
-        "1107": "Home lighting", "1108": "Home others", "1109": "Mandir", "1110": "Wall decor",
-        "1201": "All in one PC", "1202": "Laptops", "1203": "Pc Components", "1204": "Storage devices",
-        "1301": "Mobile accessories", "1302": "Mobile phones", "1303": "Power banks",
-        "1401": "Others", "1501": "Sports", "1601": "Travel bags", "1701": "Automobile accessories",
-    }
 
     taxonomy = {}
     subcat_index = []
