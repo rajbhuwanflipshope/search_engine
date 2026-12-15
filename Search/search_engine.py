@@ -74,7 +74,8 @@ def _is_catalog_brand(os_client, index_name: str, phrase: str) -> bool:
                     }
                 },
             ).get("count", 0)
-            if nonbrand_title_cnt > max(brand_cnt * 5, 2000):
+            # "telescope": 58 car covers by a brand named Telescope vs 1,490 real telescopes
+            if nonbrand_title_cnt > max(brand_cnt * 5, 300):
                 is_b = False
         _BRAND_LOOKUP_CACHE.set((index_name, p), is_b)
         return is_b
@@ -106,11 +107,6 @@ def title_product_part(t_lower: str, q_tokens: list) -> str:
     Processor | 3900mAh Battery" is the phone, not something "for Galaxy" or a battery)."""
     product_part = t_lower.split("|", 1)[0]
     return product_part if (product_part != t_lower and has_all_product_words(product_part, q_tokens)) else t_lower
-
-
-def names_other_product(title_part: str) -> bool:
-    """True if the text says "for/compatible with ..." ("for men/women/kids" does not count)."""
-    return bool(RE_COMPATIBLE.search(_RE_FOR_DEMO.sub(" ", title_part)))
 
 
 _RE_MAIN_CLAUSE_END = re.compile(r'[\(\[\{\|,]|\s[-–—]\s|\b(?:with|for|featuring|including)\b')
@@ -149,7 +145,33 @@ def has_all_product_words(title: str, q_tokens: list) -> bool:
         vs = get_word_variants(w)
         return w in t_words or bool(vs & t_words) or any(" " in v and f" {v} " in t_text for v in vs)
 
-    return all(_has(w) for w in words)
+    missing = [i for i, w in enumerate(words) if not _has(w)]
+    if not missing:
+        return True
+    # A title word can stand for several query words: "Split Inverter AC" has "air conditioner"
+    # (the query "ac" is normalised to it), "AC" being a variant of that phrase.
+    phrases = {" ".join(words[i:i + n]): range(i, i + n) for n in (2, 3) for i in range(len(words) - n + 1)}
+    if not phrases:
+        return False
+    covered = set()
+    for tw in t_words:
+        for v in get_word_variants(tw):
+            if v in phrases:
+                covered.update(phrases[v])
+    return all(i in covered for i in missing)
+
+
+def names_query_model(title: str, q_tokens: list, sub_cat_id=None, taxonomy: dict = None) -> bool:
+    """has_all_product_words, and a part or accessory must also carry the query's single-digit model
+    numbers: for "dji mini 4 pro", "Mini 3 Pro Propellers" is another model's part. Devices may still be
+    the nearest model of the line ("z fold 7" with no Fold 7 listed: Fold 6 phones)."""
+    if not has_all_product_words(title, q_tokens):
+        return False
+    digits = [t for t in q_tokens if len(t) == 1 and t.isdigit()]
+    if not digits or (taxonomy or {}).get(str(sub_cat_id), {}).get("is_core_hardware"):
+        return True
+    t = (title or "").lower()
+    return all(re.search(rf"(?<!\d){d}(?!\d)", t) for d in digits)
 
 
 def _safe_float(val, default=None):
@@ -258,6 +280,37 @@ def query_head_noun(q_tokens: list) -> str:
     return toks[-1] if toks else ""
 
 
+def head_noun_counts(os_client, query_body: dict, q_tokens: list,
+                     index_name: str = OPENSEARCH_INDEX, sample: int = 1000) -> dict:
+    """Per sub_cat_id, how many of a random sample of matching titles have the query's main noun as
+    their own main noun (are *about* it). Cached for a few minutes: popular searches skip the sample."""
+    head = query_head_noun(q_tokens)
+    if not head:
+        return {}
+    cache_key = (index_name, json.dumps(query_body, sort_keys=True), head, sample)
+    cached = _HEAD_VOTE_CACHE.get(cache_key, _NO_VOTE_CACHED)
+    if cached is not _NO_VOTE_CACHED:
+        return cached
+    head_vars = get_word_variants(head)
+    body = {
+        "size": sample,
+        "_source": ["title", "sub_cat_id"],
+        "query": {"function_score": {"query": query_body, "random_score": {"seed": 7, "field": "_seq_no"}}},
+    }
+    counts = {}
+    for h in os_client.search(index=index_name, body=body).get("hits", {}).get("hits", []):
+        src = h.get("_source", {})
+        if title_head_noun(src.get("title")) in head_vars:
+            sid = str(src.get("sub_cat_id", ""))
+            counts[sid] = counts.get(sid, 0) + 1
+    _HEAD_VOTE_CACHE.set(cache_key, counts)
+    return counts
+
+
+_HEAD_VOTE_CACHE = TTLCache(max_entries=5000)
+_NO_VOTE_CACHED = object()
+
+
 def head_noun_subcat_vote(os_client, query_body: dict, q_tokens: list, skip_sids: set,
                           index_name: str = OPENSEARCH_INDEX, sample: int = 1000) -> str:
     """
@@ -266,37 +319,7 @@ def head_noun_subcat_vote(os_client, query_body: dict, q_tokens: list, skip_sids
     there) and thousands of AC titles say "Inverter"; RAM sticks and home inverters are the listings
     that are *about* that word. Samples matching titles at random so long and short titles count alike.
     """
-    head = query_head_noun(q_tokens)
-    if not head:
-        return None
-    # Popular searches skip the 1,000-title sample for a few minutes.
-    cache_key = (index_name, json.dumps(query_body, sort_keys=True), head, tuple(sorted(skip_sids)))
-    cached = _HEAD_VOTE_CACHE.get(cache_key, _NO_VOTE_CACHED)
-    if cached is not _NO_VOTE_CACHED:
-        return cached
-    result = _head_noun_vote_uncached(os_client, query_body, head, skip_sids, index_name, sample)
-    _HEAD_VOTE_CACHE.set(cache_key, result)
-    return result
-
-
-_HEAD_VOTE_CACHE = TTLCache(max_entries=5000)
-_NO_VOTE_CACHED = object()
-
-
-def _head_noun_vote_uncached(os_client, query_body: dict, head: str, skip_sids: set, index_name: str, sample: int):
-    head_vars = get_word_variants(head)
-    body = {
-        "size": sample,
-        "_source": ["title", "sub_cat_id"],
-        "query": {"function_score": {"query": query_body, "random_score": {"seed": 7, "field": "_seq_no"}}},
-    }
-    hits = os_client.search(index=index_name, body=body).get("hits", {}).get("hits", [])
-    counts = {}
-    for h in hits:
-        src = h.get("_source", {})
-        if title_head_noun(src.get("title")) in head_vars:
-            sid = str(src.get("sub_cat_id", ""))
-            counts[sid] = counts.get(sid, 0) + 1
+    counts = head_noun_counts(os_client, query_body, q_tokens, index_name=index_name, sample=sample)
     voted = {k: v for k, v in counts.items() if k not in skip_sids}
     total = sum(voted.values())
     if total < 20:  # too few listings are about this word to trust the vote
@@ -327,6 +350,18 @@ def resolve_subcat_from_catalog(os_client, clean_q: str, q_tokens: list, index_n
         for t in q_tokens[:3]:
             must_not_clauses.append({"match_phrase": {"title": f"for {t}"}})
             must_not_clauses.append({"match_phrase": {"title": f"compatible with {t}"}})
+            # "Memory Card Works with DJI Mini 4 Pro" is a part, not the product
+            must_not_clauses.append({
+                "span_near": {
+                    "clauses": [
+                        {"span_term": {"title": "works"}},
+                        {"span_term": {"title": "with"}},
+                        {"span_term": {"title": t}}
+                    ],
+                    "slop": 4,
+                    "in_order": True
+                }
+            })
             must_not_clauses.append({
                 "span_near": {
                     "clauses": [
@@ -355,12 +390,29 @@ def resolve_subcat_from_catalog(os_client, clean_q: str, q_tokens: list, index_n
         skip_sids = {"1401"} if set(q_tokens).intersection(toy_markers) else {"1401", "105"}
         # Listings *about* the query word decide first: "32gb ram" -> RAM sticks (PC components), not the
         # desktops whose titles list 32GB RAM as a spec; "inverter" -> home inverters, not inverter ACs.
+
+        def _ok(sid):
+            # Where are the listings *about* the query word filed, accessory categories included? Most
+            # gimbals are Mobile accessories: the 8 gimbals misfiled under Projectors must not lock
+            # "gimbal" to Projectors (6 results). Covers are about "cover", so "iphone 15" is unaffected.
+            if not sid:
+                return sid
+            all_q = {"bool": {"must": body["query"]["bool"]["must"], "must_not": must_not_clauses[1:]}}
+            home = head_noun_subcat_vote(os_client, all_q, q_tokens, skip_sids, index_name=index_name, sample=400)
+            if not home or home == sid or home not in NON_PRIMARY_SUBCATS:
+                return sid
+            # ...only when the chosen category barely has any: gimbals 2,468 vs 8 under Projectors. Reno 14
+            # phones are a real share next to "Oppo Reno 14 Back Panel" accessories, so phones stay.
+            counts = head_noun_counts(os_client, all_q, q_tokens, index_name=index_name, sample=400)
+            # ...and the search belongs where those listings are: "gimbal" -> Mobile accessories.
+            return home if counts.get(sid, 0) < 0.1 * counts.get(home, 0) else sid
+
         head_sid = head_noun_subcat_vote(os_client, body["query"], q_tokens, skip_sids, index_name=index_name)
         if head_sid:
-            return head_sid
+            return _ok(head_sid)
         valid_buckets = [b for b in buckets if str(b["key"]) not in skip_sids]
         if not valid_buckets:
-            return str(buckets[0]["key"]) if buckets else None
+            return _ok(str(buckets[0]["key"])) if buckets else None
 
         total_bucket_docs = sum(b.get("doc_count", 0) for b in valid_buckets)
         top_sid = str(valid_buckets[0]["key"])
@@ -380,20 +432,69 @@ def resolve_subcat_from_catalog(os_client, clean_q: str, q_tokens: list, index_n
                 # Grocery must hold a real share of the matches, not a handful
                 # (e.g. "air fryer": 61 grocery items vs 3,567 cooking tools).
                 if str(b["key"]) == "701" and b.get("doc_count", 0) >= max(3, 0.3 * top_count):
-                    return "701"
+                    return _ok("701")
 
         # Only lock into a single subcategory if it clearly dominates (>55% of top-5 hits)
         # ...and also holds a real share of ALL matches, including the skipped Others/Toys buckets.
         # Otherwise a minor category wins by elimination: "drone" -> PC components (423 of 9,142
         # drone titles) once Others and Toys are skipped, which locked the search to drone motors.
         all_bucket_docs = sum(b.get("doc_count", 0) for b in buckets)
+        # One or two listings are not a vote: a single face wash locked "ponds face wash 200gm",
+        # two screen guards locked "drone mini 4 pro" to Screen guards. Three real robots still
+        # decide "ecovacs n30 pro omni".
+        if top_count < 3:
+            return None
         if (total_bucket_docs > 0 and (top_count / total_bucket_docs) >= 0.55
                 and top_count >= 0.25 * all_bucket_docs):
-            return top_sid
+            return _ok(top_sid)
         return None
     except Exception:
         pass
     return None
+
+
+_PARENT_VOTE_CACHE = TTLCache(max_entries=5000)
+
+
+def dominant_category_subcats(os_client, clean_q: str, q_tokens: list, taxonomy: dict,
+                              index_name: str = OPENSEARCH_INDEX) -> list:
+    """When no subcategory holds most listings of the query but one parent category does, its product
+    subcategories: "psp" is spread over Gaming consoles 130, Games 123 and Gaming accessories 77 (74% Gaming
+    together), with 23 exam books ("PSP = Previous year Solved Papers") that won on short titles. Only a
+    ranking preference, never a filter. Parts made for the query ("Case for PSP") do not vote."""
+    if not hasattr(os_client, "search") or not q_tokens or not taxonomy:
+        return []
+    key = (index_name, clean_q)
+    cached = _PARENT_VOTE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    must_not = []
+    for t in q_tokens[:3]:
+        must_not += [{"match_phrase": {"title": f"for {t}"}}, {"match_phrase": {"title": f"compatible with {t}"}}]
+    try:
+        res = os_client.search(index=index_name, body={
+            "size": 0,
+            "query": {"bool": {"must": [{"match": {"title": {"query": clean_q, "operator": "and"}}}],
+                               "must_not": must_not}},
+            "aggs": {"subs": {"terms": {"field": "sub_cat_id", "size": 40}}},
+        })
+        buckets = res.get("aggregations", {}).get("subs", {}).get("buckets", [])
+    except Exception:
+        return []
+    by_cat, total = {}, 0
+    for b in buckets:
+        sid, n = str(b["key"]), b.get("doc_count", 0)
+        total += n
+        cat = taxonomy.get(sid, {}).get("cat_id")
+        if cat:
+            by_cat.setdefault(cat, []).append((sid, n))
+    out = []
+    if total >= 20 and by_cat:
+        cat, subs = max(by_cat.items(), key=lambda kv: sum(n for _, n in kv[1]))
+        if sum(n for _, n in subs) >= 0.55 * total:
+            out = [sid for sid, n in subs if not taxonomy.get(sid, {}).get("is_accessory") and n >= 0.1 * total]
+    _PARENT_VOTE_CACHE.set(key, out)
+    return out
 
 
 def resolve_query_intent(query_str: str, taxonomy_index: list, os_client=None, index_name: str = OPENSEARCH_INDEX, taxonomy: dict = None) -> dict:
@@ -517,6 +618,29 @@ def resolve_query_intent(query_str: str, taxonomy_index: list, os_client=None, i
                 target_subcat_name = taxonomy[discovered_sub].get("sub_cat_name")
             best_score = 25
 
+    # Accessory searches: the category the catalog files listings *about* the item in ("tripod" -> Camera
+    # accessories, not the 60 tripod-style floor lamps). Only the item part votes: "charger for iphone" -> charger.
+    if not target_subcat and os_client and intent_type == "ACCESSORY" and not is_brand_query:
+        _item = re.split(r"\b(?:for|with|compatible)\b", cleaned, maxsplit=1)[0]
+        _item_toks = [t for t in RE_TOKENS.findall(_item) if t not in STOPWORDS]
+        if _item_toks:
+            _mn = []
+            for t in _item_toks[:3]:
+                _mn += [{"match_phrase": {"title": f"for {t}"}}, {"match_phrase": {"title": f"compatible with {t}"}}]
+            _home = head_noun_subcat_vote(
+                os_client, {"bool": {"must": [{"match": {"title": {"query": " ".join(_item_toks), "operator": "and"}}}],
+                                     "must_not": _mn}},
+                _item_toks, {"1401"}, index_name=index_name, sample=400)
+            if _home:
+                target_subcat = _home
+                target_subcat_name = (taxonomy or {}).get(_home, {}).get("sub_cat_name")
+                best_score = max(best_score, 10)
+
+    boost_subcats = []
+    if not target_subcat and not is_brand_query and os_client and intent_type == "CORE_PRODUCT" and taxonomy:
+        boost_subcats = dominant_category_subcats(
+            os_client, cleaned, [t for t in raw_tokens if t not in STOPWORDS], taxonomy, index_name=index_name)
+
     residual_tokens = [t for t in raw_tokens if t not in matched_q_tokens and t not in STOPWORDS]
     residual_query = " ".join(residual_tokens).strip()
 
@@ -529,6 +653,7 @@ def resolve_query_intent(query_str: str, taxonomy_index: list, os_client=None, i
         "intent_type": intent_type,
         "is_brand_query": is_brand_query,
         "brand_query": brand_query,
+        "boost_subcats": boost_subcats,
     }
 
 
@@ -890,7 +1015,22 @@ def post_process_search_hits(
                 else:
                     individual_hits.append(hit)
 
-        filtered_hits = individual_hits + combo_hits
+        # An accessory of the searched item after the item: "gimbal" -> gimbals before a "Gimbal
+        # Holder/Pocket ... Bag"; "iphone 15 cover" -> covers before tempered glass. Judged on the main
+        # clause, so "Gimbal Stabilizer for iPhone" and "Cover with Card Holder" stay where they are.
+        _q_vars = set()
+        for t in q_tokens:
+            _q_vars |= get_word_variants(t) | {t}
+
+        def _other_acc(h):
+            main = title_main_clause((h.get("_source", {}).get("title") or "").lower())
+            return bool(set(RE_TOKENS.findall(main)).intersection(_ACC_FILL_WORDS) - _q_vars)
+        # Flagged as not being about the searched item (_head_miss), which every later sort respects.
+        for h in individual_hits + combo_hits:
+            if _other_acc(h):
+                h["_head_miss"] = 1
+        _order = lambda hs: [h for h in hs if not _other_acc(h)] + [h for h in hs if _other_acc(h)]
+        filtered_hits = _order(individual_hits) + _order(combo_hits)
         if limit:
             filtered_hits = filtered_hits[:limit]
     else:
@@ -927,7 +1067,9 @@ def post_process_search_hits(
 
             # Judge accessory words in the product part of "Product | feature | feature" titles.
             _t_scope = title_product_part(t_lower, q_tokens)
-            if names_other_product(_t_scope):
+            # Drop parts made for the product ("Back Cover for iPhone 15"), not products that say what
+            # they are for ("3 Axis Gimbal for Mobile", "Telescope for Kids", "Wallpaper for Wall").
+            if is_part_for_product(t_lower, q_tokens):
                 continue
 
             # Multi-model compatibility stuffing check
@@ -937,7 +1079,10 @@ def post_process_search_hits(
             if not is_accessory_intent:
                 p_flt = _safe_float(src.get("price"))
                 if p_flt is not None:
-                    learned_floor = subcat_info.get("learned_price_floor") or (1000 if sub_id in core_device_subcats else None)
+                    # Default floor for device categories, never above half the category's median price:
+                    # Smart wearables sell at a median of Rs 500, so a flat Rs 1,000 dropped real earbuds.
+                    learned_floor = subcat_info.get("learned_price_floor") or (
+                        min(1000, 0.5 * (subcat_info.get("price_p50") or 2000)) if sub_id in core_device_subcats else None)
                     if learned_floor and effective_max_p is not None:
                         learned_floor = min(learned_floor, 0.4 * effective_max_p)
                     if learned_floor and p_flt < learned_floor:
@@ -1339,6 +1484,7 @@ def search_products(
         enforce_subcat_filter=enforce_subcat,
         brand_query=brand_query,
         learned_price_floor=target_subcat_info.get("learned_price_floor"),
+        boost_subcats=intent.get("boost_subcats"),
     )
 
     sort_criteria = ["_score"]
@@ -2026,8 +2172,21 @@ def search_products(
     if not is_accessory_intent and sort_by not in ("Price: Low to High", "Price: High to Low"):
         _acc = [h for h in filtered_hits if h.get("_acc_fill")]
         _non = [h for h in filtered_hits if not h.get("_acc_fill")]
-        _full = [h for h in _non if has_all_product_words(h.get("_source", {}).get("title"), q_tokens)]
-        _weak = [h for h in _non if not has_all_product_words(h.get("_source", {}).get("title"), q_tokens)]
+        _names = lambda h: names_query_model(h.get("_source", {}).get("title"), q_tokens,
+                                             h.get("_source", {}).get("sub_cat_id"), taxonomy)
+        _full = [h for h in _non if _names(h)]
+        # All the other words but another model number ("Mini 3 Pro" parts for "mini 4 pro") lead the weak ones.
+        _weak = ([h for h in _non if not _names(h) and has_all_product_words(h.get("_source", {}).get("title"), q_tokens)]
+                 + [h for h in _non if not has_all_product_words(h.get("_source", {}).get("title"), q_tokens)])
+        # A part made for the searched model ("Memory Card Works with DJI Mini 4 Pro") is an accessory of it,
+        # whichever stage found it: after the model itself and its direct accessories. Not when the query
+        # itself asks for a part ("charger for iphone").
+        _parts = []
+        if not re.search(r"\b(?:for|with|compatible)\b", clean_q or ""):
+            _parts = [h for h in _full if is_part_for_product((h.get("_source", {}).get("title") or "").lower(), q_tokens)]
+            for h in _parts:
+                h["_acc_fill"] = True
+            _full = [h for h in _full if not h.get("_acc_fill")]
         # A query that is only a model name ("ps5", "ideapad gaming 3": last word has a number) wants the
         # device: listings from device categories go before games, software and parts naming that model.
         # Among those, the model itself is priced like the model: a Rs 50,000 console before Rs 3,000 games and
@@ -2055,7 +2214,28 @@ def search_products(
                 if len(_top) >= 2:
                     _dev = _top + [h for h in _dev if _price(h) < _tier_floor]
             _full = _dev + [h for h in _full if not _is_device(h)]
-        filtered_hits = _full + _acc + _weak
+        # The query's listings belong to one parent category ("psp": Gaming): its consoles and games before
+        # exam books titled "PSP" that won on short titles and head noun. Ordering only, nothing removed.
+        _grp = set(intent.get("boost_subcats") or [])
+        if _grp:
+            for h in filtered_hits:
+                h["_off_group"] = int(str(h.get("_source", {}).get("sub_cat_id")) not in _grp)
+            _tier = lambda hs: [h for h in hs if not h["_off_group"]] + [h for h in hs if h["_off_group"]]
+            _full, _weak = _tier(_full), _tier(_weak)
+        filtered_hits = _full + _acc + _parts + _weak
+    elif is_accessory_intent and sort_by not in ("Price: Low to High", "Price: High to Low"):
+        # Accessory searches too: titles with every query word first ("boat earbuds case": earbud cases for
+        # boAt before toothbrush cases), and in each, the category the catalog files the item in first
+        # ("tripod": Camera accessories before tripod-style floor lamps). Ordering only, nothing removed.
+        _all = lambda h: has_all_product_words(h.get("_source", {}).get("title"), q_tokens)
+        _full = [h for h in filtered_hits if _all(h)]
+        _weak = [h for h in filtered_hits if not _all(h)]
+        if target_subcat:
+            for h in filtered_hits:
+                h["_off_group"] = int(str(h.get("_source", {}).get("sub_cat_id")) != str(target_subcat))
+            _tier = lambda hs: [h for h in hs if not h["_off_group"]] + [h for h in hs if h["_off_group"]]
+            _full, _weak = _tier(_full), _tier(_weak)
+        filtered_hits = _full + _weak
 
     if limit:
         filtered_hits = filtered_hits[:limit]

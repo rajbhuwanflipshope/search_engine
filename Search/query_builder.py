@@ -93,6 +93,7 @@ def build_search_query_dsl(
     enforce_subcat_filter: bool = False,
     brand_query: str = None,
     learned_price_floor: float = None,
+    boost_subcats: list = None,
 ) -> dict:
     """
     Constructs the OpenSearch bool boosting query DSL for product search.
@@ -606,6 +607,8 @@ def build_search_query_dsl(
 
     if target_subcat:
         should_clauses.append({"term": {"sub_cat_id": {"value": target_subcat, "boost": 25.0}}})
+    elif boost_subcats:
+        should_clauses.append({"terms": {"sub_cat_id": list(boost_subcats), "boost": 25.0}})
 
     if detected_demo:
         should_clauses.append({"match": {"title": {"query": detected_demo, "boost": 3.0}}})

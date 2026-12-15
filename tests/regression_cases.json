@@ -1902,6 +1902,19 @@
         "disc drive"
       ],
       "note": "A bare model name wants the device: PS5 consoles before PS5 games/add-ons; 'ps 5' must be read as 'ps5'"
+    },
+    {
+      "q": "dji mini 4pro",
+      "top": 5,
+      "min": 5,
+      "want": [
+        "mini 4 pro"
+      ],
+      "ban": [
+        "works with",
+        "mini 3"
+      ],
+      "note": "No Mini 4 Pro drone in the catalog: its own accessories first, not a memory card that 'works with' it (that locked the search to Storage devices) or Mini 3 parts"
     }
   ]
 }

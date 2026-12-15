@@ -25,7 +25,9 @@ from os_cache import CachedSearchClient
 from nlp_utils import RE_TOKENS, STOPWORDS, parse_price_intent
 from search_engine import (
     has_all_product_words,
+    names_query_model,
     is_accessory_title,
+    title_main_clause,
     search_products,
     suggest_correction,
     build_taxonomy,
@@ -232,6 +234,70 @@ class SearchService:
             if len(out) >= size:
                 break
         return out
+
+    def _fill_with_all_words(self, clean_q: str, intent: dict, ids: list, hit_map: dict, allowed_sids,
+                             min_p, max_p, limit: int) -> None:
+        """Append listings whose title has every query word (allowed stores and price range), best match
+        and most popular first, to `ids` until `limit`. Parts made for the product ("Cover for <query>")
+        are left out unless the query itself asks for a part."""
+        toks = [t for t in RE_TOKENS.findall((clean_q or "").lower()) if t not in STOPWORDS]
+        need = limit - len(ids)
+        if not toks or need <= 0:
+            return
+        must_not = [{"ids": {"values": list(ids)}}] if ids else []
+        if (intent or {}).get("intent_type") != "ACCESSORY" and not re.search(r"\b(?:for|with|compatible)\b", clean_q):
+            for t in toks[:3]:
+                must_not += [
+                    {"match_phrase": {"title": f"for {t}"}},
+                    {"match_phrase": {"title": f"compatible with {t}"}},
+                    {"span_near": {"clauses": [{"span_term": {"title": "works"}}, {"span_term": {"title": "with"}},
+                                               {"span_term": {"title": t}}], "slop": 4, "in_order": True}},
+                ]
+        flt = [{"terms": {"sid": [str(s) for s in allowed_sids]}}]
+        rng = {k: v for k, v in (("gte", min_p), ("lte", max_p)) if v is not None}
+        if rng:
+            flt.append({"range": {"price": rng}})
+        try:
+            res = self.os_client.search(index=self.index_name, body={
+                "size": need + 10,
+                "_source": ["title", "price", "mrp", "discount", "brand", "sub_cat_id", "sid", "url"],
+                "query": {"function_score": {
+                    "query": {"bool": {
+                        "must": [{"match": {"title": {"query": " ".join(toks), "operator": "and"}}}],
+                        "filter": flt,
+                        "must_not": must_not,
+                        # the search's own category first ("tablet under 5000": tablets, then pill "tablets")
+                        "should": ([{"term": {"sub_cat_id": {"value": str(intent["target_subcat"]), "boost": 50.0}}}]
+                                   if (intent or {}).get("target_subcat") else []),
+                    }},
+                    "field_value_factor": {"field": "popularity", "modifier": "log1p", "missing": 0},
+                    "boost_mode": "sum",
+                }},
+            })
+        except Exception as e:
+            logger.debug(f"all-words fill skipped: {e}")
+            return
+        seen = set(ids)
+        fill = res.get("hits", {}).get("hits", [])
+        # Skins and cases named "<query> Skin" after the listings that are the product (AirPods clones, then
+        # AirPods skins); judged on the main clause, so "AirPods Pro with MagSafe Charging Case" is no case.
+        _acc = lambda h: is_accessory_title(title_main_clause((h.get("_source", {}).get("title") or "").lower()))
+        fill = [h for h in fill if not _acc(h)] + [h for h in fill if _acc(h)]
+        # The search's own category first: "tablet under 5000" fills with tablets before pill "tablets".
+        _target = str((intent or {}).get("target_subcat") or "")
+        if _target:
+            _in = lambda h: str(h.get("_source", {}).get("sub_cat_id")) == _target
+            fill = [h for h in fill if _in(h)] + [h for h in fill if not _in(h)]
+        for h in fill:
+            hid = str(h["_id"])
+            if hid in seen:
+                continue
+            h["_score"] = min(h.get("_score") or 0.5, 0.5)
+            hit_map[hid] = (h, h.get("_source", {}))
+            ids.append(hid)
+            seen.add(hid)
+            if len(ids) >= limit:
+                break
 
     def search(
         self,
@@ -446,11 +512,15 @@ class SearchService:
         _head_ok = [pid for pid in _rest if not _hit(pid).get("_head_miss")]
         _head_bad = [pid for pid in _rest if _hit(pid).get("_head_miss")]
         _rest = _head_ok + _head_bad + _combos_last
+        # Listings outside the query's dominant parent category (engine `_off_group`) go after those inside it.
+        _off = lambda pid: _hit(pid).get("_off_group", 0)
+        _rest = [pid for pid in _rest if not _off(pid)] + [pid for pid in _rest if _off(pid)]
         if _acc_fill:
             _q_toks = [t for t in RE_TOKENS.findall(clean_q.lower())]
-            _title = lambda pid: hit_map.get(pid, ({}, {}))[1].get("title")
-            _full = [pid for pid in _rest if has_all_product_words(_title(pid), _q_toks)]
-            _weak = [pid for pid in _rest if not has_all_product_words(_title(pid), _q_toks)]
+            _src = lambda pid: hit_map.get(pid, ({}, {}))[1]
+            _names = lambda pid: names_query_model(_src(pid).get("title"), _q_toks, _src(pid).get("sub_cat_id"), self.taxonomy)
+            _full = [pid for pid in _rest if _names(pid)]
+            _weak = [pid for pid in _rest if not _names(pid)]
             valid_product_ids = _full + _acc_fill + _weak
         else:
             valid_product_ids = _rest
@@ -475,6 +545,15 @@ class SearchService:
                             _lookup_ids[:5], _cats, effective_allowed_sids, _seen, limit - len(valid_product_ids)):
                         hit_map[_sid] = (_shit, _shit.get("_source", {}))
                         valid_product_ids.append(_sid)
+
+        # Fill to `limit` with listings that carry every query word, after everything found above.
+        # The main query drops titles with accessory words and locks categories; for products that *are*
+        # such words ("anycast" is a dongle) or that have few genuine listings ("airpods"), that left
+        # 10-30 results where the catalog has hundreds of listings naming the query.
+        if len(valid_product_ids) < limit and sort_option == "Relevance (Default)":
+            self._fill_with_all_words(clean_q, intent, valid_product_ids, hit_map, effective_allowed_sids,
+                                      min_price if min_price is not None else parsed_min_p,
+                                      max_price if max_price is not None else parsed_max_p, limit)
 
         final_ids = valid_product_ids[:limit]
 
