@@ -18,7 +18,6 @@ try:
     from .schemas import (
         SearchResponse,
         SearchRequest,
-        ProductSearchResult,
         HealthResponse,
         ProductIngestItem,
         IndexResponse,
@@ -29,7 +28,6 @@ except ImportError:
     from schemas import (
         SearchResponse,
         SearchRequest,
-        ProductSearchResult,
         HealthResponse,
         ProductIngestItem,
         IndexResponse,

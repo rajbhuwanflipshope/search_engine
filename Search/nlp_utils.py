@@ -1,4 +1,5 @@
 import re
+from functools import lru_cache
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 
 # Standardized stop words (excluding brand and model terms)
@@ -262,36 +263,6 @@ def clean_and_normalize_text(text: str) -> str:
     return t
 
 
-def clean_title(t: str) -> str:
-    """
-    Generalized title cleaning that preserves core brand/model phrases
-    and eliminates bracketed specs, technical details, seller spam, and truncation markers.
-    """
-    if not t:
-        return ""
-    # 1. Strip non-ASCII emojis / unicode junk
-    clean = re.sub(r'[^\x00-\x7F]+', ' ', t)
-    # 2. Remove balanced parentheticals and brackets e.g. (12GB RAM, 256GB, Black) or [MAKSAFE]
-    clean = re.sub(r'[\(\[\{].*?[\)\]\}]', '', clean)
-    # 3. Remove unclosed trailing bracket or parenthesis
-    clean = re.sub(r'[\(\[\{].*$', '', clean)
-    # 4. Remove trailing ellipses or ...more
-    clean = re.sub(r'\.{2,}.*$', '', clean)
-    # 5. Cut off at natural delimiters (commas, pipes, colons, em-dashes, slashes)
-    first_part = re.split(r'[,|:\-–/]', clean)[0].strip()
-    # 6. Cut off seller marketing phrases
-    first_part = re.split(r'\b(?:compatible with|designed for|with inside|pack of)\b', first_part, flags=re.I)[0].strip()
-    # 7. Normalize whitespace
-    first_part = re.sub(r'\s+', ' ', first_part).strip()
-    # 8. Clean up trailing conjunctions or prepositions
-    first_part = re.sub(r'\b(?:for|with|and|by|of|in|to)$', '', first_part, flags=re.I).strip()
-    
-    words = first_part.split()
-    if len(words) > 8:
-        first_part = " ".join(words[:7])
-    return first_part
-
-
 # Closed compounds that titles often write as two words ("Power Bank 20000mAh").
 # The synonym map joins the user's words, so the two-word form must be accepted as a variant,
 # or those titles cannot match at all. Only pairs where the split form is common in the catalog.
@@ -418,6 +389,15 @@ def query_has_variant_or_color(query_str: str) -> bool:
     return bool(STORAGE_PATTERN.search(query_str.lower()))
 
 
+@lru_cache(maxsize=512)
+def _any_word_pattern(words: frozenset):
+    """One compiled regex matching any of the words as a whole word (same answer as testing each)."""
+    return re.compile(r'\b(?:' + '|'.join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r')\b')
+
+
+RE_RELATIONAL = re.compile(r'\b(?:for|compatible with)\b')
+
+
 def is_compatibility_stuffed(title: str, query_tokens: list, derivative_words: set = None) -> bool:
     """
     Data-driven keyword stuffing and multi-model compatibility detector.
@@ -430,7 +410,7 @@ def is_compatibility_stuffed(title: str, query_tokens: list, derivative_words: s
     if not query_tokens or not title:
         return False
     t_lower = title.lower()
-    derivs = set(derivative_words).union(UNIVERSAL_DERIVATIVE_TERMS) if derivative_words else set(UNIVERSAL_DERIVATIVE_TERMS)
+    derivs = frozenset(derivative_words).union(UNIVERSAL_DERIVATIVE_TERMS) if derivative_words else UNIVERSAL_DERIVATIVE_TERMS
 
     for tok in query_tokens:
         if len(tok) < 3:
@@ -441,10 +421,9 @@ def is_compatibility_stuffed(title: str, query_tokens: list, derivative_words: s
             if occurrences >= 3:
                 return True
             # 2. Repeated 2 times AND contains any accessory/derivative word, relational marker, or multi-model joiner
-            has_deriv = any(bool(re.search(r'\b' + re.escape(d) + r'\b', t_lower)) for d in derivs)
-            has_relational = bool(re.search(r'\b(?:for|suitable for|compatible with|fit for)\b', t_lower))
-            has_multi_model = bool(re.search(r'\b' + re.escape(tok) + r'\b.{0,40}?(?:\s[/&|+]\s|[,&+])\s*.{0,40}?\b' + re.escape(tok) + r'\b', t_lower))
-            if has_deriv or has_relational or has_multi_model:
+            if (RE_RELATIONAL.search(t_lower)
+                    or re.search(r'\b' + re.escape(tok) + r'\b.{0,40}?(?:\s[/&|+]\s|[,&+])\s*.{0,40}?\b' + re.escape(tok) + r'\b', t_lower)
+                    or _any_word_pattern(derivs).search(t_lower)):
                 return True
 
     if len(query_tokens) >= 2:
@@ -456,7 +435,6 @@ def is_compatibility_stuffed(title: str, query_tokens: list, derivative_words: s
 
 
 RE_COMBO_WORDS = re.compile(r'\b(?:combo|bundle|pack\s+of\s+\d+|set\s+of\s+\d+)\b', re.I)
-RE_CONJUNCTION = re.compile(r'\bwith\b|\s\+\s|(?:\s|^)&\s|\band\b', re.I)
 
 
 def is_combo_listing(
@@ -502,6 +480,3 @@ def is_combo_listing(
     return False
 
 
-
-# Backward compatibility aliases
-normalize_query = clean_and_normalize_text

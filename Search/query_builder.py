@@ -1,6 +1,6 @@
-from nlp_utils import get_word_variants, apply_synonyms, COMPOUND_SPLITS
+from nlp_utils import get_word_variants, COMPOUND_SPLITS
 from config import TARGET_STORE_IDS
-from taxonomy_learner import ACCESSORY_SUBCATS, subcat_ids_in_categories, subcat_ids_named
+from taxonomy_learner import subcat_ids_in_categories, subcat_ids_named
 
 # Health/grocery subcategories, kept out of a search for electronic "tablet"
 _MEDICINE_SUBCATS = sorted(set(subcat_ids_in_categories("health", "medicin", "pharma", "grocery"))
@@ -794,40 +794,3 @@ def build_search_query_dsl(
     }
 
     return final_query
-
-
-def build_autocomplete_dsl(raw_q: str, tokens: list, user_wants_accessory: bool) -> dict:
-    """Constructs the OpenSearch bool query DSL for live keystroke autocomplete."""
-    if len(tokens) == 1:
-        qs = f"{tokens[0]}*"
-    else:
-        qs = " ".join(tokens[:-1]) + f" {tokens[-1]}*"
-
-    should_clauses = [
-        {"span_first": {"match": {"span_term": {"title": tokens[0].lower()}}, "end": 3, "boost": 500.0}},
-        {"match_phrase_prefix": {"title": {"query": raw_q, "boost": 200.0}}}
-    ]
-
-    bool_query = {
-        "must": {
-            "query_string": {
-                "default_field": "title",
-                "query": qs,
-                "default_operator": "AND"
-            }
-        },
-        "should": should_clauses
-    }
-
-    if not user_wants_accessory:
-        bool_query["must_not"] = [{"terms": {"sub_cat_id": ACCESSORY_SUBCATS}}]
-    else:
-        bool_query["filter"] = [{"terms": {"sub_cat_id": ACCESSORY_SUBCATS}}]
-
-    return {
-        "size": 60,
-        "_source": ["title", "sub_cat_id"],
-        "query": {
-            "bool": bool_query
-        }
-    }

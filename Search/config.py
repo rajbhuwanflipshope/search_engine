@@ -48,35 +48,8 @@ STORE_DISPLAY_NAMES = {
     "15": "Meesho",
 }
 
-STORE_SLUGS = {
-    "1": "flipkart",
-    "2": "amazon",
-    "5": "jiomart",
-    "6": "tatacliq",
-    "7": "myntra",
-    "9": "ajio",
-    "10": "pepperfry",
-    "13": "croma",
-    "14": "reliancedigital",
-    "15": "meesho",
-    1: "flipkart",
-    2: "amazon",
-    5: "jiomart",
-    6: "tatacliq",
-    7: "myntra",
-    9: "ajio",
-    10: "pepperfry",
-    13: "croma",
-    14: "reliancedigital",
-    15: "meesho",
-}
-
 # The target list of active stores allowed in extraction & indexing
 TARGET_STORE_IDS = [1, 2, 5, 6, 7, 9, 10, 13, 14, 15]
-
-# Autocomplete Port defaults for legacy dashboard
-AUTOCOMPLETE_PORT = 8008
-AUTOCOMPLETE_ENDPOINT_URL = "http://127.0.0.1:8008/suggest"
 
 # Production API Security & Authentication
 # Comma-separated list of valid API keys for production clients

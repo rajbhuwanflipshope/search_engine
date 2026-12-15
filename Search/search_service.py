@@ -21,7 +21,8 @@ from config import (
     get_opensearch_client,
     get_mongo_collection,
 )
-from nlp_utils import clean_title, normalize_query, RE_TOKENS, STOPWORDS, parse_price_intent
+from os_cache import CachedSearchClient
+from nlp_utils import RE_TOKENS, STOPWORDS, parse_price_intent
 from search_engine import (
     has_all_product_words,
     is_accessory_title,
@@ -30,13 +31,11 @@ from search_engine import (
     build_taxonomy,
     find_mongo_products,
     get_nested_value,
-    DYNAMIC_ACCESSORY_KEYWORDS,
 )
 
 try:
     from .schemas import (
         SearchResponse,
-        SearchRequest,
         ProductSearchResult,
         ProductIngestItem,
         IndexResult,
@@ -46,7 +45,6 @@ try:
 except ImportError:
     from schemas import (
         SearchResponse,
-        SearchRequest,
         ProductSearchResult,
         ProductIngestItem,
         IndexResult,
@@ -77,7 +75,7 @@ class SearchService:
     _instance: Optional["SearchService"] = None
 
     def __init__(self, os_client=None, mongo_col=None):
-        self.os_client = os_client or get_opensearch_client()
+        self.os_client = CachedSearchClient(os_client or get_opensearch_client())
         try:
             self.mongo_col = mongo_col if mongo_col is not None else get_mongo_collection()
         except Exception as e:
@@ -91,18 +89,15 @@ class SearchService:
         self.taxonomy: Dict[str, Any] = {}
         self.taxonomy_index: List[Dict[str, Any]] = []
         self.core_device_subcats: set = set()
-        self.dynamic_accessory_keywords: set = set()
         self._init_metadata()
 
     def _init_metadata(self):
         """Warm up taxonomy and statistical accessory vocabulary from OpenSearch."""
         try:
             self.taxonomy, self.taxonomy_index = build_taxonomy(self.os_client, self.index_name)
-            self.dynamic_accessory_keywords = set(DYNAMIC_ACCESSORY_KEYWORDS)
         except Exception as e:
             logger.error(f"Failed to load taxonomy: {e}")
             self.taxonomy, self.taxonomy_index = {}, []
-            self.dynamic_accessory_keywords = set()
 
     @classmethod
     def get_instance(cls) -> "SearchService":

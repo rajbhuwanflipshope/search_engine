@@ -22,8 +22,8 @@ router = APIRouter()
 # -------------------------
 
 TOP_K = 100
-RESULT_CACHE_TTL_SECONDS = max(0, int(os.getenv("SEARCH_RESULT_CACHE_TTL_SECONDS", "30")))
-RESULT_CACHE_MAX_SIZE = max(1, int(os.getenv("SEARCH_RESULT_CACHE_MAX_SIZE", "512")))
+RESULT_CACHE_TTL_SECONDS = max(0, int(os.getenv("SEARCH_RESULT_CACHE_TTL_SECONDS", "300")))
+RESULT_CACHE_MAX_SIZE = max(1, int(os.getenv("SEARCH_RESULT_CACHE_MAX_SIZE", "5000")))
 MAX_ACTIVE_SEARCHES = max(1, int(os.getenv("SEARCH_MAX_ACTIVE", "8")))
 MAX_QUEUED_SEARCHES = max(0, int(os.getenv("SEARCH_MAX_QUEUED", "32")))
 
@@ -137,11 +137,9 @@ async def search_products(request: SearchRequest):
 
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=str(e),
-        )
+    except Exception:
+        # Details are in the log (find_similar_products); don't send internal errors to callers.
+        raise HTTPException(status_code=500, detail="Search failed")
 
 
 @router.get("/health")

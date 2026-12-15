@@ -1822,6 +1822,86 @@
         "charger"
       ],
       "note": "Amazon phone titles say 'Snapdragon 8 Elite for Galaxy' / '3900mAh Battery' after '|': must not be treated as accessories"
+    },
+    {
+      "q": "lenovo ideapad gaming 3",
+      "top": 10,
+      "min": 10,
+      "want": [
+        "gaming 3"
+      ],
+      "ban": [
+        "cooling fan",
+        "fan for",
+        "laptop battery",
+        "battery for",
+        "keyboard for",
+        "for lenovo",
+        "replacement"
+      ],
+      "note": "Spare parts titled '<part> for <laptop>' or filed under PC components must rank after the real laptops"
+    },
+    {
+      "q": "ideapad gaming 3",
+      "top": 10,
+      "min": 10,
+      "want": [
+        "gaming 3"
+      ],
+      "ban": [
+        "cooling fan",
+        "fan for",
+        "laptop battery",
+        "battery for",
+        "keyboard for",
+        "for lenovo",
+        "replacement"
+      ],
+      "note": "Spare parts titled '<part> for <laptop>' or filed under PC components must rank after the real laptops"
+    },
+    {
+      "q": "lenovo legion 5",
+      "top": 10,
+      "min": 10,
+      "want": [
+        "legion 5"
+      ],
+      "ban": [
+        "cooling fan",
+        "fan for",
+        "laptop battery",
+        "battery for",
+        "keyboard for",
+        "for lenovo",
+        "replacement"
+      ],
+      "note": "Spare parts titled '<part> for <laptop>' or filed under PC components must rank after the real laptops"
+    },
+    {
+      "q": "ps5",
+      "top": 3,
+      "min": 3,
+      "want": [
+        "console"
+      ],
+      "ban": [
+        "bag",
+        "disc drive"
+      ],
+      "note": "A bare model name wants the device: PS5 consoles before PS5 games/add-ons; 'ps 5' must be read as 'ps5'"
+    },
+    {
+      "q": "ps 5",
+      "top": 3,
+      "min": 3,
+      "want": [
+        "console"
+      ],
+      "ban": [
+        "bag",
+        "disc drive"
+      ],
+      "note": "A bare model name wants the device: PS5 consoles before PS5 games/add-ons; 'ps 5' must be read as 'ps5'"
     }
   ]
 }

@@ -3,7 +3,7 @@ import math
 import re
 from bson import ObjectId
 
-from config import OPENSEARCH_INDEX, get_opensearch_client, TARGET_STORE_IDS
+from config import OPENSEARCH_INDEX, TARGET_STORE_IDS
 from nlp_utils import (
     STOPWORDS,
     RE_TOKENS,
@@ -11,7 +11,6 @@ from nlp_utils import (
     UNIVERSAL_DERIVATIVE_TERMS,
     UNIVERSAL_SUBMODEL_MODIFIERS,
     clean_and_normalize_text,
-    clean_title,
     get_word_variants,
     extract_demographic,
     parse_price_intent,
@@ -27,10 +26,10 @@ from taxonomy_learner import (
     NON_PRIMARY_SUBCATS,
 )
 from query_builder import build_search_query_dsl
+from os_cache import TTLCache
 
-# Dynamic brand cache (populated from OpenSearch at startup + on-demand catalog lookup)
-KNOWN_FLAGSHIP_BRANDS = frozenset()
-_BRAND_LOOKUP_CACHE = {}
+# On-demand catalog brand lookups
+_BRAND_LOOKUP_CACHE = TTLCache(max_entries=5000)
 
 
 def _is_catalog_brand(os_client, index_name: str, phrase: str) -> bool:
@@ -38,8 +37,9 @@ def _is_catalog_brand(os_client, index_name: str, phrase: str) -> bool:
     p = (phrase or "").strip().lower()
     if not p or len(p) < 2 or p.isdigit():
         return False
-    if p in _BRAND_LOOKUP_CACHE:
-        return _BRAND_LOOKUP_CACHE[p]
+    cached = _BRAND_LOOKUP_CACHE.get((index_name, p))
+    if cached is not None:
+        return cached
     if not os_client or not hasattr(os_client, "search"):
         return False
     try:
@@ -76,9 +76,7 @@ def _is_catalog_brand(os_client, index_name: str, phrase: str) -> bool:
             ).get("count", 0)
             if nonbrand_title_cnt > max(brand_cnt * 5, 2000):
                 is_b = False
-        if len(_BRAND_LOOKUP_CACHE) > 2000:
-            _BRAND_LOOKUP_CACHE.clear()
-        _BRAND_LOOKUP_CACHE[p] = is_b
+        _BRAND_LOOKUP_CACHE.set((index_name, p), is_b)
         return is_b
     except Exception:
         return False
@@ -97,6 +95,43 @@ _ACC_FILL_WORDS = frozenset({
 
 def is_accessory_title(title: str) -> bool:
     return bool(_ACC_FILL_WORDS.intersection(RE_TOKENS.findall((title or "").lower())))
+
+
+_RE_FOR_DEMO = re.compile(r'\bfor\s+(?:men|man|mens|women|woman|womens|ladies|kids|kid|boy|boys|girl|girls|baby|babies|unisex|adults|couples|her|him)\b')
+
+
+def title_product_part(t_lower: str, q_tokens: list) -> str:
+    """Amazon titles are "Product | feature | feature": when the product part already names the searched
+    product, only that part describes the listing ("Galaxy S25 Edge 5G | Snapdragon 8 Elite for Galaxy
+    Processor | 3900mAh Battery" is the phone, not something "for Galaxy" or a battery)."""
+    product_part = t_lower.split("|", 1)[0]
+    return product_part if (product_part != t_lower and has_all_product_words(product_part, q_tokens)) else t_lower
+
+
+def names_other_product(title_part: str) -> bool:
+    """True if the text says "for/compatible with ..." ("for men/women/kids" does not count)."""
+    return bool(RE_COMPATIBLE.search(_RE_FOR_DEMO.sub(" ", title_part)))
+
+
+_RE_MAIN_CLAUSE_END = re.compile(r'[\(\[\{\|,]|\s[-–—]\s|\b(?:with|for|featuring|including)\b')
+
+
+def title_main_clause(t_lower: str) -> str:
+    """The part of a title that names the product: before the first bracket, comma, dash, '|' or
+    'with/for' ("Sony PS5 Console" / "Corsair Virtuoso MAX Wireless Gaming Headset", not "..., pc, mac, ps5/ps4")."""
+    return _RE_MAIN_CLAUSE_END.split(t_lower or "", maxsplit=1)[0]
+
+
+_RE_MADE_FOR = re.compile(RE_COMPATIBLE.pattern + r'|\bworks?\s+(?:with|for)\b', re.I)
+
+
+def is_part_for_product(t_lower: str, q_tokens: list) -> bool:
+    """True if the listing is "<part> for <searched product>": the searched product is only named after
+    "for/compatible with", not before it. "Cooling Fan for Lenovo IdeaPad Gaming 3" is a part for the laptop;
+    "Mobile Screen Amplifier for Videos" is itself the screen amplifier that was searched."""
+    scope = _RE_FOR_DEMO.sub(" ", title_product_part(t_lower, q_tokens))
+    m = _RE_MADE_FOR.search(scope)
+    return bool(m) and not has_all_product_words(scope[:m.start()], q_tokens)
 
 
 def has_all_product_words(title: str, q_tokens: list) -> bool:
@@ -129,18 +164,11 @@ DYNAMIC_CORE_DEVICE_WORDS = set()
 DYNAMIC_ACCESSORY_KEYWORDS = []
 DYNAMIC_POPULAR_BRANDS = []
 
-# Backward-compatible references
-CORE_DEVICE_AND_SPEC_WORDS = DYNAMIC_CORE_DEVICE_WORDS
-TRUE_ACCESSORY_TOKENS = DYNAMIC_ACCESSORY_KEYWORDS
-
-
 def build_taxonomy(source, index_name: str = OPENSEARCH_INDEX) -> tuple:
     """
     Dynamically loads master category and subcategory definitions directly from OpenSearch.
     Updates runtime vocabulary sets for high-performance query execution.
     """
-    global DYNAMIC_ACCESSORY_KEYWORDS, DYNAMIC_CORE_DEVICE_WORDS
-    global CORE_DEVICE_AND_SPEC_WORDS, TRUE_ACCESSORY_TOKENS
 
     taxonomy, subcat_index = learner_build_taxonomy(source, index_name=index_name)
 
@@ -148,7 +176,6 @@ def build_taxonomy(source, index_name: str = OPENSEARCH_INDEX) -> tuple:
         core_voc = mine_core_device_vocabulary(source, index_name=index_name)
         DYNAMIC_CORE_DEVICE_WORDS.clear()
         DYNAMIC_CORE_DEVICE_WORDS.update(core_voc)
-        CORE_DEVICE_AND_SPEC_WORDS = DYNAMIC_CORE_DEVICE_WORDS
         acc_kw, discovered_hosts = mine_accessory_vocabulary(
             source, index_name=index_name, core_device_words=DYNAMIC_CORE_DEVICE_WORDS
         )
@@ -166,7 +193,6 @@ def build_taxonomy(source, index_name: str = OPENSEARCH_INDEX) -> tuple:
         DYNAMIC_ACCESSORY_KEYWORDS.clear()
         DYNAMIC_ACCESSORY_KEYWORDS.extend(all_derivatives)
         DYNAMIC_CORE_DEVICE_WORDS.update(discovered_hosts)
-        TRUE_ACCESSORY_TOKENS = DYNAMIC_ACCESSORY_KEYWORDS
 
         pop_brands = mine_popular_brands(source, index_name=index_name, limit=1000)
         DYNAMIC_POPULAR_BRANDS.clear()
@@ -243,18 +269,18 @@ def head_noun_subcat_vote(os_client, query_body: dict, q_tokens: list, skip_sids
     head = query_head_noun(q_tokens)
     if not head:
         return None
-    # Same query, same answer until the index changes: popular searches skip the 1,000-title sample.
+    # Popular searches skip the 1,000-title sample for a few minutes.
     cache_key = (index_name, json.dumps(query_body, sort_keys=True), head, tuple(sorted(skip_sids)))
-    if cache_key in _HEAD_VOTE_CACHE:
-        return _HEAD_VOTE_CACHE[cache_key]
+    cached = _HEAD_VOTE_CACHE.get(cache_key, _NO_VOTE_CACHED)
+    if cached is not _NO_VOTE_CACHED:
+        return cached
     result = _head_noun_vote_uncached(os_client, query_body, head, skip_sids, index_name, sample)
-    if len(_HEAD_VOTE_CACHE) >= 5000:
-        _HEAD_VOTE_CACHE.pop(next(iter(_HEAD_VOTE_CACHE)))
-    _HEAD_VOTE_CACHE[cache_key] = result
+    _HEAD_VOTE_CACHE.set(cache_key, result)
     return result
 
 
-_HEAD_VOTE_CACHE: dict = {}
+_HEAD_VOTE_CACHE = TTLCache(max_entries=5000)
+_NO_VOTE_CACHED = object()
 
 
 def _head_noun_vote_uncached(os_client, query_body: dict, head: str, skip_sids: set, index_name: str, sample: int):
@@ -506,10 +532,25 @@ def resolve_query_intent(query_str: str, taxonomy_index: list, os_client=None, i
     }
 
 
+_WORD_COUNT_CACHE = TTLCache(max_entries=50000)
+
+
 def check_words_frequency(os_client, index_name: str, words: list) -> dict:
-    """Query OpenSearch aggregations to find document frequency for given tokens."""
+    """How many listings contain each word (title or brand). Counts are kept per word for a few
+    minutes, so a query only asks OpenSearch about the words not seen recently."""
     if not words:
         return {}
+    counts = {}
+    missing = []
+    for w in dict.fromkeys(w.lower() for w in words):
+        c = _WORD_COUNT_CACHE.get((index_name, w))
+        if c is None:
+            missing.append(w)
+        else:
+            counts[w] = c
+    if not missing:
+        return counts
+    words = missing
     aggs = {
         f"cnt_{i}": {
             "filter": {
@@ -525,12 +566,12 @@ def check_words_frequency(os_client, index_name: str, words: list) -> dict:
     }
     try:
         res = os_client.search(index=index_name, body={"size": 0, "aggs": aggs})
-        counts = {}
         for i, w in enumerate(words):
-            counts[w.lower()] = res.get("aggregations", {}).get(f"cnt_{i}", {}).get("doc_count", 0)
+            counts[w] = res.get("aggregations", {}).get(f"cnt_{i}", {}).get("doc_count", 0)
+            _WORD_COUNT_CACHE.set((index_name, w), counts[w])
         return counts
     except Exception:
-        return {}
+        return counts
 
 
 def suggest_correction(os_client, query_str: str, index_name: str = OPENSEARCH_INDEX) -> str:
@@ -650,7 +691,11 @@ def suggest_correction(os_client, query_str: str, index_name: str = OPENSEARCH_I
             if i_ct + 1 < len(corrected_tokens):
                 t1, t2 = corrected_tokens[i_ct], corrected_tokens[i_ct + 1]
                 c1, c2 = re.sub(r'[^a-z]', '', t1.lower()), re.sub(r'[^a-z]', '', t2.lower())
-                if '-' not in t1 and '-' not in t2 and len(c1) >= 2 and len(c2) >= 2 and c1 not in STOPWORDS and c2 not in STOPWORDS and not (t1.startswith("__") or t2.startswith("__")):
+                # Model codes typed with a space: "ps 5" -> "ps5", "s 24" -> "s24" (short letters + number).
+                is_model_code = bool(re.fullmatch(r'[a-z]{1,4}', t1.lower()) and re.fullmatch(r'\d{1,4}', t2))
+                if is_model_code and t1.lower() not in STOPWORDS:
+                    c2 = t2
+                if '-' not in t1 and '-' not in t2 and (is_model_code or (len(c1) >= 2 and len(c2) >= 2)) and c1 not in STOPWORDS and c2 not in STOPWORDS and not (t1.startswith("__") or t2.startswith("__")):
                     joined = c1 + c2
                     try:
                         comp_body = {
@@ -671,7 +716,7 @@ def suggest_correction(os_client, query_str: str, index_name: str = OPENSEARCH_I
                         p_cnt = aggs.get("phrase_cnt", {}).get("doc_count", 0)
                         j_cnt = aggs.get("joined_cnt", {}).get("doc_count", 0)
                         best_j = joined
-                        if j_cnt < 100:
+                        if j_cnt < 100 and not is_model_code:  # never turn "ps 5" into a different model ("ps4")
                             opts = comp_res.get("suggest", {}).get("j_sug", [{}])[0].get("options", [])
                             for opt in opts:
                                 if opt.get("score", 0) >= 0.80 and opt.get("freq", 0) >= 150:
@@ -880,13 +925,9 @@ def post_process_search_hits(
                     if any(cw in t_lower for cw in ("body lotion", "lotion", "cleansing milk", "antiseptic cream", "moisturizer", "moisturiser", "face wash", "shampoo", "toner", "serum", "nivea", "boroplus", "vaseline")) or (src.get("brand") or "").strip().lower() in ("nivea", "boroplus", "vaseline"):
                         continue
 
-            # Amazon titles are "Product | feature | feature". When the product part already names the searched
-            # product, judge accessory words only there: "Samsung Galaxy S25 Edge 5G | Snapdragon 8 Elite for
-            # Galaxy Processor | 3900mAh Battery" is the phone, not something "for Galaxy" or a battery.
-            _t_product = t_lower.split("|", 1)[0]
-            _t_scope = _t_product if (_t_product != t_lower and has_all_product_words(_t_product, q_tokens)) else t_lower
-            t_no_demo = re.sub(r'\bfor\s+(?:men|man|mens|women|woman|womens|ladies|kids|kid|boy|boys|girl|girls|baby|babies|unisex|adults|couples|her|him)\b', ' ', _t_scope)
-            if RE_COMPATIBLE.search(t_no_demo):
+            # Judge accessory words in the product part of "Product | feature | feature" titles.
+            _t_scope = title_product_part(t_lower, q_tokens)
+            if names_other_product(_t_scope):
                 continue
 
             # Multi-model compatibility stuffing check
@@ -936,11 +977,15 @@ def post_process_search_hits(
                 _UNIT_SPEC_TAILS = {"ml", "l", "ltr", "g", "gm", "gms", "kg", "mg", "cm", "mm", "inch", "inches", "ft", "pack", "pcs", "pc", "set", "combo", "each"}
                 _q_main = re.split(r'[\(\[\{\|\,]|\s-\s|\b(?:with|for|featuring|including)\b', query, maxsplit=1, flags=re.IGNORECASE)[0].strip()
                 _q_main_toks = [t.lower() for t in RE_TOKENS.findall(_q_main) if t.lower() not in STOPWORDS and t.lower() != detected_demo]
-                q_head_cands = _q_main_toks if _q_main_toks else list(non_demo_q)
+                q_head_cands = list(_q_main_toks) if _q_main_toks else list(non_demo_q)
+                q_model_tail = []
                 while len(q_head_cands) > 1 and (q_head_cands[-1] in _UNIT_SPEC_TAILS or any(c.isdigit() for c in q_head_cands[-1])):
-                    q_head_cands.pop()
+                    q_model_tail.insert(0, q_head_cands.pop())
                 q_head = q_head_cands[-1]
                 q_head_vars = get_word_variants(q_head)
+                # A model code ("ps5", "s24") is a name, not a product noun: "Sony PS5 Console" is the PS5
+                # itself, not a console that is merely described as PS5 (unlike "Inverter Bulb").
+                _model_head = any(c.isdigit() for c in q_head)
                 # Split title into main clause (before parentheses or 'with'/'for'/','/'|') vs secondary spec clause
                 pre_spec = re.split(r'[\(\[\{\|]|\s-\s|\b(?:with|for|featuring|including)\b', t_lower, maxsplit=1)[0].strip()
                 main_clause = pre_spec.split(",", 1)[0].strip()
@@ -950,11 +995,20 @@ def post_process_search_hits(
                     if pre_spec.count(",") >= 2 or (_after_comma_toks and _after_comma_toks[-1] in _PART_TAILS):
                         main_clause = pre_spec
                 main_toks = [tok for tok in RE_TOKENS.findall(main_clause) if tok not in STOPWORDS]
-                if not any(tok in q_head_vars for tok in main_toks):
+                # A query ending in a model number names a model: "ideapad gaming 3", "legion 5". When the main
+                # clause contains "<head> <number>" as written, the title is that model and the head word is part
+                # of its name, not a modifier ("Lenovo IdeaPad Gaming 3 Intel Core i5 12th Gen 12450H").
+                _names_model = bool(q_model_tail) and any(
+                    main_toks[i] in q_head_vars and main_toks[i + 1:i + 1 + len(q_model_tail)] == q_model_tail
+                    for i in range(len(main_toks) - len(q_model_tail))
+                )
+                if _names_model:
+                    hit["_score"] = (hit.get("_score") or 0) * 2.0
+                elif not any(tok in q_head_vars for tok in main_toks):
                     # Query head noun only appeared inside (...) or after "with"/"for" -> spec/feature, not the product
                     hit["_head_miss"] = 1
                     hit["_score"] = (hit.get("_score") or 0) * 0.02
-                elif main_toks:
+                elif main_toks and not _model_head:
                     # Strip trailing specs/units/colors/numbers to find the true head noun of the main clause
                     _TRAILING_SPEC_WORDS = {
                         "set", "pack", "pcs", "pc", "piece", "pieces", "combo", "pair", "unit", "units",
@@ -1201,7 +1255,6 @@ def search_products(
     max_price: float = None,
     taxonomy: dict = None,
     sort_by: str = "relevance",
-    client_id: str = None,
     group_by_same_title: bool = True,
     index_name: str = OPENSEARCH_INDEX,
     taxonomy_index: list = None,
@@ -1345,9 +1398,6 @@ def search_products(
         sort_by=sort_by,
     )
 
-    # Boost Grocery (701) when the query is NOT asking for lighting/utensils/appliances and Grocery is in the results
-    if target_subcat == "701":
-        should_clauses_boost = True
     # Also relax if strict brand/subcat filter returned 0 hits
     if not filtered_hits and (enforce_subcat or brand_query or len(q_tokens) >= 2):
         relaxed_query = build_search_query_dsl(
@@ -1564,8 +1614,13 @@ def search_products(
                         existing_ids.add(ah_id)
                     existing_titles.add(ah_t)
                     ah["is_backfill"] = True
-                    if is_accessory_title(ah.get("_source", {}).get("title")):
-                        ah["_acc_fill"] = True  # accessory filler: ranked after real products
+                    _ah_title = (ah.get("_source", {}).get("title") or "").lower()
+                    # Accessory filler, ranked after real products: an accessory word, or a "<part> for
+                    # <product>" listing ("Cooling Fan for Lenovo IdeaPad Gaming 3"). Only listings with every
+                    # query word move; weaker matches already rank after the fillers.
+                    if is_accessory_title(_ah_title) or (
+                            is_part_for_product(_ah_title, q_tokens) and has_all_product_words(_ah_title, q_tokens)):
+                        ah["_acc_fill"] = True
                     ah["_tier"] = 2
                     ah["_score"] = min_primary_score * 0.65 * ((ah.get("_score") or 1.0) / max_acc_s)
                     filtered_hits.append(ah)
@@ -1973,6 +2028,33 @@ def search_products(
         _non = [h for h in filtered_hits if not h.get("_acc_fill")]
         _full = [h for h in _non if has_all_product_words(h.get("_source", {}).get("title"), q_tokens)]
         _weak = [h for h in _non if not has_all_product_words(h.get("_source", {}).get("title"), q_tokens)]
+        # A query that is only a model name ("ps5", "ideapad gaming 3": last word has a number) wants the
+        # device: listings from device categories go before games, software and parts naming that model.
+        # Among those, the model itself is priced like the model: a Rs 50,000 console before Rs 3,000 games and
+        # disc drives filed under consoles, a laptop before its Rs 1,900 fan.
+        _q_last = next((t for t in reversed(q_tokens) if t not in STOPWORDS), "")
+        if any(c.isdigit() for c in _q_last):
+            _q_numbers = [t for t in q_tokens if any(c.isdigit() for c in t)]
+
+            def _is_device(h):
+                # A device category, and the model is named in the title's main clause: "Sony PS5 Console",
+                # not a headset that lists "pc, mac, ps5/ps4" among its platforms. Model numbers must match
+                # exactly, single digits too: "Apple AirPods 4", not "Apple AirPods Pro (2nd generation)".
+                src = h.get("_source", {})
+                main = title_main_clause((src.get("title") or "").lower())
+                main_toks = set(RE_TOKENS.findall(main))
+                return (bool(taxonomy.get(str(src.get("sub_cat_id")), {}).get("is_core_hardware"))
+                        and has_all_product_words(main, q_tokens)
+                        and all(n in main_toks for n in _q_numbers))
+            _price = lambda h: _safe_float(h.get("_source", {}).get("price")) or 0.0
+            _dev = [h for h in _full if _is_device(h)]
+            _dev_prices = sorted(p for p in map(_price, _dev) if p > 0)
+            if _dev_prices:
+                _tier_floor = 0.25 * _dev_prices[min(len(_dev_prices) - 1, int(len(_dev_prices) * 0.9))]
+                _top = [h for h in _dev if _price(h) >= _tier_floor]
+                if len(_top) >= 2:
+                    _dev = _top + [h for h in _dev if _price(h) < _tier_floor]
+            _full = _dev + [h for h in _full if not _is_device(h)]
         filtered_hits = _full + _acc + _weak
 
     if limit:

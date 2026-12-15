@@ -220,11 +220,10 @@ def build_taxonomy(source, index_name: str = "products-v1") -> tuple:
     Pre-computes lookup sets for high-performance query execution.
     """
     core_words = set()
-    acc_keywords = set()
 
     if hasattr(source, "search"):
         core_words = mine_core_device_vocabulary(source, index_name=index_name)
-        acc_keywords, discovered_hosts = mine_accessory_vocabulary(source, index_name=index_name, core_device_words=core_words)
+        _, discovered_hosts = mine_accessory_vocabulary(source, index_name=index_name, core_device_words=core_words)
         core_words.update(discovered_hosts)
 
     taxonomy = {}
