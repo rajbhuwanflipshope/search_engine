@@ -1709,7 +1709,8 @@
         "so-dimm",
         "memory module"
       ],
-      "note": "names a device: laptops with 16GB RAM, not RAM sticks"
+      "note": "names a device: laptops with 16GB RAM, not RAM sticks",
+      "known": "one Flipkart RAM stick titled '...DDR4 16 GB Laptop (...)' reads as a laptop; soft Laptops lock only boosts"
     },
     {
       "q": "inverter",

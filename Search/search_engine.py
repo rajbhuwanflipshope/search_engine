@@ -1,3 +1,4 @@
+import json
 import math
 import re
 from bson import ObjectId
@@ -202,6 +203,82 @@ def classify_query_intent(query_str: str, accessory_vocab=None) -> str:
     return "CORE_PRODUCT"
 
 
+_HEAD_TRAILING_WORDS = {
+    "set", "pack", "pcs", "pc", "piece", "pieces", "combo", "pair", "unit", "units",
+    "black", "white", "blue", "red", "green", "grey", "gray", "silver", "gold", "pink",
+    "brown", "orange", "yellow", "purple", "beige", "cream", "multicolor",
+    "small", "medium", "large", "xl", "xxl", "mini", "pro", "max", "plus", "ultra", "lite",
+    "new", "latest", "edition", "series", "model",
+}
+
+
+def title_head_noun(title: str) -> str:
+    """The noun a title is about: last word of its main clause, ignoring sizes, colours and pack words.
+    "Crucial RAM 32GB DDR4 3200MHz" -> "ram"; "Dell ... 32GB RAM 1TB SSD" -> "ssd";
+    "Exide 1100 VA Pure Sine Wave Inverter (900 VA)" -> "inverter"."""
+    t = (title or "").lower()
+    pre = re.split(r'[\(\[\{\|]|\s-\s|\b(?:with|for|featuring|including)\b', t, maxsplit=1)[0].strip()
+    toks = [x for x in RE_TOKENS.findall(pre.split(",", 1)[0]) if x not in STOPWORDS]
+    while len(toks) > 1 and (toks[-1] in _HEAD_TRAILING_WORDS or any(ch.isdigit() for ch in toks[-1])):
+        toks.pop()
+    return toks[-1] if toks else ""
+
+
+def query_head_noun(q_tokens: list) -> str:
+    """Last content word of the query that is not a size or number ("32gb ram" -> "ram")."""
+    toks = [t for t in q_tokens if t not in STOPWORDS]
+    while len(toks) > 1 and any(ch.isdigit() for ch in toks[-1]):
+        toks.pop()
+    return toks[-1] if toks else ""
+
+
+def head_noun_subcat_vote(os_client, query_body: dict, q_tokens: list, skip_sids: set,
+                          index_name: str = OPENSEARCH_INDEX, sample: int = 1000) -> str:
+    """
+    Category vote that counts only listings whose main noun is the query's main noun.
+    A plain count is misled by feature words: most titles saying "32GB RAM" are desktops (RAM is a spec
+    there) and thousands of AC titles say "Inverter"; RAM sticks and home inverters are the listings
+    that are *about* that word. Samples matching titles at random so long and short titles count alike.
+    """
+    head = query_head_noun(q_tokens)
+    if not head:
+        return None
+    # Same query, same answer until the index changes: popular searches skip the 1,000-title sample.
+    cache_key = (index_name, json.dumps(query_body, sort_keys=True), head, tuple(sorted(skip_sids)))
+    if cache_key in _HEAD_VOTE_CACHE:
+        return _HEAD_VOTE_CACHE[cache_key]
+    result = _head_noun_vote_uncached(os_client, query_body, head, skip_sids, index_name, sample)
+    if len(_HEAD_VOTE_CACHE) >= 5000:
+        _HEAD_VOTE_CACHE.pop(next(iter(_HEAD_VOTE_CACHE)))
+    _HEAD_VOTE_CACHE[cache_key] = result
+    return result
+
+
+_HEAD_VOTE_CACHE: dict = {}
+
+
+def _head_noun_vote_uncached(os_client, query_body: dict, head: str, skip_sids: set, index_name: str, sample: int):
+    head_vars = get_word_variants(head)
+    body = {
+        "size": sample,
+        "_source": ["title", "sub_cat_id"],
+        "query": {"function_score": {"query": query_body, "random_score": {"seed": 7, "field": "_seq_no"}}},
+    }
+    hits = os_client.search(index=index_name, body=body).get("hits", {}).get("hits", [])
+    counts = {}
+    for h in hits:
+        src = h.get("_source", {})
+        if title_head_noun(src.get("title")) in head_vars:
+            sid = str(src.get("sub_cat_id", ""))
+            counts[sid] = counts.get(sid, 0) + 1
+    voted = {k: v for k, v in counts.items() if k not in skip_sids}
+    total = sum(voted.values())
+    if total < 20:  # too few listings are about this word to trust the vote
+        return None
+    top_sid, top_n = max(voted.items(), key=lambda kv: (kv[1], kv[0]))
+    return top_sid if top_n / total >= 0.55 else None
+
+
 def resolve_subcat_from_catalog(os_client, clean_q: str, q_tokens: list, index_name: str = OPENSEARCH_INDEX) -> str:
     """
     Dynamically finds the most relevant primary subcategory for brand/model queries
@@ -250,6 +327,11 @@ def resolve_subcat_from_catalog(os_client, clean_q: str, q_tokens: list, index_n
         buckets = res.get("aggregations", {}).get("top_subs", {}).get("buckets", [])
         toy_markers = {"toy", "toys", "kids", "kid", "play", "doll", "dolls", "game", "games", "puzzle", "lego", "barbie"}
         skip_sids = {"1401"} if set(q_tokens).intersection(toy_markers) else {"1401", "105"}
+        # Listings *about* the query word decide first: "32gb ram" -> RAM sticks (PC components), not the
+        # desktops whose titles list 32GB RAM as a spec; "inverter" -> home inverters, not inverter ACs.
+        head_sid = head_noun_subcat_vote(os_client, body["query"], q_tokens, skip_sids, index_name=index_name)
+        if head_sid:
+            return head_sid
         valid_buckets = [b for b in buckets if str(b["key"]) not in skip_sids]
         if not valid_buckets:
             return str(buckets[0]["key"]) if buckets else None
