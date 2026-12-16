@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from opensearch_conn import get_search_service
+from warmup import record as record_search  # Search/ is on the path after opensearch_conn
 
 logger = logging.getLogger("search_api")
 
@@ -67,6 +68,7 @@ async def find_similar_products(title: str):
         return []
 
     normalized_title = " ".join(title.casefold().split())
+    record_search(normalized_title)  # popular searches are what the warm-up runs
     now = time.monotonic()
     if RESULT_CACHE_TTL_SECONDS:
         with _result_cache_lock:

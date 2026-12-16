@@ -15,8 +15,12 @@ The merge is skipped when:
     at 95% disk use, so the merge must leave the disk at most 94% full
 
 Run by hand:
-    python Search/index_maintenance.py           # show the index state and what a merge would do
+    python Search/index_maintenance.py           # show the index state, what a merge would do, last log lines
     python Search/index_maintenance.py --now     # merge now
+
+Logs: every line starts with "index merge" / "daily index merge" / "next index merge" and goes
+to the API log (pm2 logs py_prod_search) and to logs/index_merge.log. While a merge runs, a
+progress line is written every minute.
 """
 import logging
 import os
@@ -84,6 +88,19 @@ def merge_running(client) -> bool:
     return any(node.get("tasks") for node in tasks.get("nodes", {}).values())
 
 
+def _log_progress(index: str, started: float, done: threading.Event, every_seconds: int = 60):
+    """While a merge runs: one log line a minute with the segments left per shard."""
+    client = get_opensearch_client(timeout=30, max_retries=0)
+    while not done.wait(every_seconds):
+        try:
+            segs = index_state(client, index)["segments_per_shard"]
+            left = sum(1 for n in segs.values() if n > 1)
+            log.info("index merge running: %.0f min, segments per shard %s (%d of %d shards still to merge)",
+                     (time.monotonic() - started) / 60, segs, left, len(segs))
+        except Exception as exc:
+            log.info("index merge running: %.0f min (progress check failed: %s)", (time.monotonic() - started) / 60, exc)
+
+
 def run_merge(index: str = OPENSEARCH_INDEX) -> str:
     """Merge the index if it needs it and it is safe. Returns what happened."""
     # No retries: a retried merge request would start a second merge.
@@ -95,10 +112,15 @@ def run_merge(index: str = OPENSEARCH_INDEX) -> str:
         ok, reason = merge_plan(state)
         if not ok:
             return f"skipped: {reason}"
-        log.info("index merge started: index=%s segments=%s deleted=%s (%s)",
+        log.info("index merge started: index=%s segments per shard=%s deleted copies=%s (%s)",
                  index, state["segments_per_shard"], state["deleted_docs"], reason)
         started = time.monotonic()
-        client.indices.forcemerge(index=index, max_num_segments=1, request_timeout=MERGE_TIMEOUT_SECONDS)
+        done = threading.Event()
+        threading.Thread(target=_log_progress, args=(index, started, done), name="index-merge-progress", daemon=True).start()
+        try:
+            client.indices.forcemerge(index=index, max_num_segments=1, request_timeout=MERGE_TIMEOUT_SECONDS)
+        finally:
+            done.set()
         after = index_state(client, index)
         return (f"merged in {(time.monotonic() - started) / 60:.1f} min: segments per shard "
                 f"{state['segments_per_shard']} -> {after['segments_per_shard']}")
@@ -133,18 +155,48 @@ def _next_run(now: datetime, hour: int, minute: int) -> datetime:
     return run if run > now else run + timedelta(days=1)
 
 
-def _daily_loop(index: str, hour: int, minute: int):
+def _daily_loop(index: str, hour: int, minute: int, after_merge=None):
     while True:
         target = _next_run(datetime.now(IST), hour, minute)
         while (wait := (target - datetime.now(IST)).total_seconds()) > 0:
             time.sleep(min(wait, 60))
         day = target.strftime("%Y-%m-%d")
         if _claim_today(index, day):
-            log.info("daily index merge %s: %s", day, run_merge(index))
+            outcome = run_merge(index)
+            log.info("daily index merge %s: %s", day, outcome)
+            if after_merge and outcome.startswith("merged"):
+                try:
+                    after_merge()  # warm-up: the merge rewrote the index files, read them back in
+                except Exception:
+                    log.exception("after-merge step failed")
+            log.info("next index merge: %s India time", _next_run(datetime.now(IST), hour, minute).strftime("%Y-%m-%d %H:%M"))
+        else:
+            log.info("daily index merge %s: taken by another API worker", day)
 
 
-def start_daily_merge(index: str = OPENSEARCH_INDEX):
-    """Start the daily merge in a background thread (once per process)."""
+def _add_history_file(loggers=(log, logging.getLogger("warmup"))):
+    """Also write the merge and warm-up log lines to logs/index_merge.log (kept when pm2 logs rotate)."""
+    path = os.path.abspath(os.path.join(_STATE_DIR, "index_merge.log"))
+    try:
+        os.makedirs(_STATE_DIR, exist_ok=True)
+    except OSError as exc:
+        log.warning("cannot write %s: %s", path, exc)
+        return
+    for lg in loggers:
+        if any(getattr(h, "baseFilename", None) == path for h in lg.handlers):
+            continue
+        try:
+            handler = logging.FileHandler(path, encoding="utf-8")
+            handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] pid=%(process)d %(message)s"))
+            lg.addHandler(handler)
+            lg.setLevel(logging.INFO)
+        except OSError as exc:
+            log.warning("cannot write %s: %s", path, exc)
+
+
+def start_daily_merge(index: str = OPENSEARCH_INDEX, after_merge=None):
+    """Start the daily merge in a background thread (once per process). after_merge() runs
+    in the same thread after a merge that changed the index."""
     global _started
     setting = os.getenv("INDEX_MERGE_AT", "04:00").strip().lower()
     if _started or setting in ("", "off", "false", "0", "no"):
@@ -156,8 +208,10 @@ def start_daily_merge(index: str = OPENSEARCH_INDEX):
         log.warning("INDEX_MERGE_AT=%r is not HH:MM; daily index merge is off", setting)
         return
     _started = True
-    threading.Thread(target=_daily_loop, args=(index, hour, minute), name="daily-index-merge", daemon=True).start()
-    log.info("daily index merge scheduled at %02d:%02d India time for %s", hour, minute, index)
+    _add_history_file()
+    threading.Thread(target=_daily_loop, args=(index, hour, minute, after_merge), name="daily-index-merge", daemon=True).start()
+    log.info("daily index merge scheduled at %02d:%02d India time for %s; next run %s", hour, minute, index,
+             _next_run(datetime.now(IST), hour, minute).strftime("%Y-%m-%d %H:%M"))
 
 
 if __name__ == "__main__":
@@ -169,5 +223,12 @@ if __name__ == "__main__":
           f"of {st['disk_total_bytes'] / 2**30:.1f} GB")
     print("merge running now:", merge_running(c))
     print("plan:", merge_plan(st))
+    history = os.path.join(_STATE_DIR, "index_merge.log")
+    if os.path.isfile(history):
+        with open(history, encoding="utf-8") as fh:
+            lines = fh.readlines()[-8:]
+        print(f"\nlast lines of {history}:")
+        print("".join("  " + ln for ln in lines).rstrip())
     if "--now" in sys.argv:
-        print(run_merge(OPENSEARCH_INDEX))
+        _add_history_file()
+        log.info("merge started by hand: %s", run_merge(OPENSEARCH_INDEX))

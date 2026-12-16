@@ -14,6 +14,7 @@ that everything is working.
 - [Settings (.env)](#settings-env)
 - [Reading the logs](#reading-the-logs)
 - [Daily index merge](#daily-index-merge)
+- [Warm-up after merge and restart](#warm-up-after-merge-and-restart)
 - [Data pipeline: getting products into OpenSearch](#data-pipeline-getting-products-into-opensearch)
 - [Tests and quality checks](#tests-and-quality-checks)
 - [Troubleshooting](#troubleshooting)
@@ -34,6 +35,7 @@ Run these on the server, from the project folder (`cd /root/search_engine`).
 | Is OpenSearch healthy? | `curl -s localhost:9200/_cluster/health?pretty` | `"status" : "green"` |
 | How many products are indexed? | `curl -s "localhost:9200/_cat/indices/products-v2?v"` | `docs.count` about 10.7M |
 | Daily merge: last runs and next run | `pm2 logs py_prod_search --lines 300 --nostream \| grep "index merge"` or `tail -20 logs/index_merge.log` | `merged in ...` or `skipped: already merged` |
+| Warm-up: last runs | `pm2 logs py_prod_search --lines 300 --nostream \| grep warm-up` | `300 searches in ... s` |
 | Daily merge: index state right now | `python Search/index_maintenance.py` | `segments per shard {0: 1, 1: 1, 2: 1}` once merged |
 | Disk space | `df -h /` | under 90% used (OpenSearch stops taking product updates at 95%) |
 
@@ -105,6 +107,7 @@ search_api/
 | `taxonomy_learner.py` | Category names and ids, and vocabularies learned from the catalog at startup: device words, accessory words, popular brands. |
 | `os_cache.py` | Short cache (5 minutes, `SEARCH_CACHE_TTL_SECONDS`) in front of OpenSearch, so repeated internal queries are not sent again; plus `TTLCache` used for word counts and category votes. |
 | `index_maintenance.py` | The [daily index merge](#daily-index-merge). |
+| `warmup.py` | The [warm-up](#warm-up-after-merge-and-restart): counts what people search and runs the most popular searches after a merge and after the API starts. |
 | `config.py` | Reads the settings from the environment and creates the OpenSearch and MongoDB clients. |
 | `popularity_utils.py` | Computes a product's popularity from its price-history data (used by the sync). |
 | `schemas.py` | Request and response models used by `search_service.py` and `api.py`. |
@@ -137,7 +140,9 @@ search_api/
 
 | Path | What it is |
 |---|---|
-| `logs/index_merge.log` | History of the daily index merge. |
+| `logs/index_merge.log` | History of the daily index merge and the warm-ups. |
+| `logs/popular/searches_<pid>.json` | Each API worker's most frequent searches, saved every 5 minutes; files older than 7 days are deleted. The warm-up reads them. |
+| `logs/warmup.claimed` | Marks that one worker is doing the warm-up at API start. |
 | `logs/index_merge_<index>_<date>.claimed` | Marks that a day's merge was taken by one API worker. Deleted after a week. |
 | `logs/misfiled_*.csv` | Reports and undo files from `fix_misfiled_listings.py`. |
 | `sync_state/` | Progress of `sync_mongo_to_opensearch.py`, so a stopped sync resumes. |
@@ -193,6 +198,7 @@ The API reads `search_api/.env` and `search_api/Search/.env`. Only the first gro
 | `SEARCH_CANDIDATE_MULTIPLIER` | `1.5` | How many extra candidates to fetch before filtering. |
 | `OPENSEARCH_POOL_MAXSIZE` | `20` | Connections to OpenSearch per worker. |
 | `INDEX_MERGE_AT` | `04:00` | Time of the daily index merge, India time. `off` turns it off. |
+| `WARMUP_QUERIES` | `300` | How many popular searches the warm-up runs. `0` turns the warm-up (and the counting) off. |
 | `IMAGE_URL_FIELD` | `imgurl` | Image field name when product details are read from MongoDB. |
 | `REQUIRE_API_KEY`, `SEARCH_API_KEYS` | `false` | Only for the older `Search/api.py`. Production access control is done by the website in front of the API. |
 
@@ -219,6 +225,9 @@ INFO:     <caller ip>:0 - "POST /search HTTP/1.1" 200 OK
 search_ready                                          (once per worker)
 [INFO] index_merge: daily index merge scheduled at 04:00 India time for products-v2; next run 2026-12-17 04:00
 INFO:     Application startup complete.
+[INFO] warmup: warm-up (API start): running 300 popular searches            (about 20 s after start, one worker)
+[INFO] warmup: warm-up (API start): 300 searches in 95 s (median 280 ms, slowest 2100 ms)
+[INFO] warmup: warm-up (API start): skipped, another worker is doing it     (the other worker)
 ```
 
 **Daily index merge** (also in `logs/index_merge.log`):
@@ -226,7 +235,10 @@ INFO:     Application startup complete.
 [INFO] index_merge: index merge started: index=products-v2 segments per shard={0: 19, 1: 17, 2: 19} deleted copies=0 (disk use during merge at most 92%)
 [INFO] index_merge: index merge running: 1 min, segments per shard {0: 1, 1: 17, 2: 19} (2 of 3 shards still to merge)
 [INFO] index_merge: daily index merge 2026-12-17: merged in 3.4 min: segments per shard {0: 19, 1: 17, 2: 19} -> {0: 1, 1: 1, 2: 1}
+[INFO] warmup: warm-up (after index merge): running 300 popular searches
+[INFO] warmup: warm-up (after index merge): 300 searches in 120 s (median 350 ms, slowest 2700 ms)
 [INFO] index_merge: next index merge: 2026-12-18 04:00 India time
+[INFO] index_merge: daily index merge 2026-12-17: taken by another API worker       (the other worker)
 ```
 or, when nothing needs doing:
 ```
@@ -240,6 +252,7 @@ pm2 logs py_prod_search --lines 500 --nostream | grep search_request_timing     
 pm2 logs py_prod_search --lines 500 --nostream | grep "result_count=0"           # searches with no results
 pm2 logs py_prod_search --lines 500 --nostream | grep -E "Traceback|ERROR"       # errors
 pm2 logs py_prod_search --lines 500 --nostream | grep "index merge"              # daily merge
+pm2 logs py_prod_search --lines 500 --nostream | grep warm-up                    # warm-ups
 ```
 
 ---
@@ -261,8 +274,9 @@ that day is skipped.
 - the merge would take the disk past 94% (OpenSearch blocks product updates at 95%).
 
 **While it runs** (a few minutes): searches keep working, a bit slower. It uses one CPU core,
-little memory, and about one shard's size of extra disk (about 1.1 GB) until it finishes. The
-first searches afterwards are slower for a short while as the index is read back into memory.
+little memory, and about one shard's size of extra disk (about 1.1 GB) until it finishes.
+Right after a merge the new index files are not in memory yet, so the same worker then runs the
+[warm-up](#warm-up-after-merge-and-restart).
 
 **Check and run by hand:**
 ```bash
@@ -274,6 +288,31 @@ curl -s "localhost:9200/_cat/segments/products-v2?h=shard" | sort | uniq -c    #
 
 **Change the time or turn it off:** set `INDEX_MERGE_AT=03:30` or `INDEX_MERGE_AT=off` in
 `.env`, then `pm2 restart py_prod_search`.
+
+---
+
+## Warm-up after merge and restart
+
+**Why:** the first search that needs a piece of the index reads it from disk, which can take
+seconds. Right after the daily merge (new index files) and after the API starts (empty caches),
+the first users would wait.
+
+**What it does:** the API counts the searches it receives. Each worker saves its most frequent
+searches to `logs/popular/` every 5 minutes. A warm-up adds up the last 7 days and runs the top
+`WARMUP_QUERIES` (300) searches one at a time in the background, the same way a user's search
+runs, so the data those searches need is in memory before users ask. The searches come from real
+traffic only; there is no list kept by hand.
+
+**When:**
+- after the daily merge, when the merge changed the index (run by the worker that merged);
+- about 20 seconds after the API starts (one worker; the other skips).
+
+It takes 1–3 minutes on the server and uses about one CPU core while it runs. Searches keep
+working normally meanwhile. On the very first start there is nothing recorded yet, so it logs
+`skipped, no searches recorded yet`.
+
+**Check:** `pm2 logs py_prod_search --lines 500 --nostream | grep warm-up`, or `tail -20
+logs/index_merge.log`. **Turn off:** `WARMUP_QUERIES=0` in `.env`, then `pm2 restart py_prod_search`.
 
 ---
 
