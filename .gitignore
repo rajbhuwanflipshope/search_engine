@@ -12,3 +12,4 @@ sync_checkpoint.json
 logs/
 tests/regression_baseline.json
 tests/eval_reports/
+sync_state/
