@@ -1915,6 +1915,30 @@
         "mini 3"
       ],
       "note": "No Mini 4 Pro drone in the catalog: its own accessories first, not a memory card that 'works with' it (that locked the search to Storage devices) or Mini 3 parts"
+    },
+    {
+      "q": "bla bli blu",
+      "top": 5,
+      "min": 5,
+      "want": [
+        "bla bli blu"
+      ],
+      "note": "perfume brand; the spelling step once turned 'bla bli' into 'babli'"
+    },
+    {
+      "q": "asus zenbook duo 2026",
+      "top": 5,
+      "min": 5,
+      "want": [
+        "zenbook duo"
+      ],
+      "ban": [
+        "battery",
+        "protector",
+        "guard",
+        "cover"
+      ],
+      "note": "laptops 'Sleeve and Stylus Included' were dropped as accessories; Zenbook Duo batteries and covers ranked above the laptops"
     }
   ]
 }

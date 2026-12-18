@@ -25,6 +25,9 @@ _ACCESSORY_HARD_EXCLUDE_TIER1 = [
     "privacy screen",
 ]
 
+# Title words saying the accessories named in it come with the product ("Sleeve and Stylus Included").
+BUNDLED_EXTRA_WORDS = ("included", "includes")
+
 _ACCESSORY_HARD_EXCLUDE_TIER2 = [
     # Bags / carrying
     "bag", "bags", "backpack", "backpacks", "pouch", "pouches",
@@ -531,6 +534,7 @@ def build_search_query_dsl(
         q_tok_set = set(t.lower() for t in q_tokens)
         cq_low = clean_q.lower()
         hard_exclude_clauses = []
+        acc_word_clauses = []
 
         if accessory_subcats:
             hard_exclude_clauses.append({"terms": {"sub_cat_id": accessory_subcats}})
@@ -545,7 +549,16 @@ def build_search_query_dsl(
             # The query may hold the joined form: "powerbank" asks for "power bank" titles.
             if " " in acc_term and acc_term.replace(" ", "").rstrip("s") in {qt.rstrip("s") for qt in q_tok_set}:
                 continue
-            hard_exclude_clauses.append({"match_phrase": {"title": acc_term}})
+            acc_word_clauses.append({"match_phrase": {"title": acc_term}})
+        if acc_word_clauses:
+            # Not when the title says the accessory comes in the box: "Zenbook Duo Laptop ..., Sleeve and
+            # Stylus Included" is the laptop. post_process_search_hits still drops a sleeve whose own name
+            # (main clause) is the accessory.
+            hard_exclude_clauses.append({"bool": {
+                "should": acc_word_clauses,
+                "minimum_should_match": 1,
+                "must_not": [{"terms": {"title": list(BUNDLED_EXTRA_WORDS)}}],
+            }})
 
         for prep in ("for", "compatible with", "suitable for", "designed for", "fit for", "fit with", "fits"):
             target_term = core_query or clean_q

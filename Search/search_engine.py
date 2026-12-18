@@ -25,7 +25,7 @@ from taxonomy_learner import (
     build_taxonomy as learner_build_taxonomy,
     NON_PRIMARY_SUBCATS,
 )
-from query_builder import build_search_query_dsl
+from query_builder import build_search_query_dsl, BUNDLED_EXTRA_WORDS
 from os_cache import TTLCache
 
 # On-demand catalog brand lookups
@@ -98,6 +98,7 @@ def is_accessory_title(title: str) -> bool:
     return bool(_ACC_FILL_WORDS.intersection(RE_TOKENS.findall((title or "").lower())))
 
 
+_RE_BUNDLED_EXTRA = re.compile(r'\b(?:' + '|'.join(BUNDLED_EXTRA_WORDS) + r')\b')
 _RE_FOR_DEMO = re.compile(r'\bfor\s+(?:men|man|mens|women|woman|womens|ladies|kids|kid|boy|boys|girl|girls|baby|babies|unisex|adults|couples|her|him)\b')
 
 
@@ -856,7 +857,11 @@ def suggest_correction(os_client, query_str: str, index_name: str = OPENSEARCH_I
                     try:
                         p_cnt, j_cnt, opts = _compound_counts(os_client, index_name, c1, c2, joined)
                         best_j = joined
-                        if j_cnt < 100 and not is_model_code:  # never turn "ps 5" into a different model ("ps4")
+                        # A close spelling of the joined word is a *different* word ("bla bli" ->
+                        # "babli", "dj light" -> "delight"). Use it only when the two words as typed
+                        # hardly ever appear together ("suite case", "smar band"); a phrase found in
+                        # several listings is something real, often a brand ("Bla Bli Blu").
+                        if j_cnt < 100 and not is_model_code and p_cnt < 5:  # never turn "ps 5" into a different model ("ps4")
                             for opt in opts:
                                 if opt.get("score", 0) >= 0.80 and opt.get("freq", 0) >= 150:
                                     best_j = opt["text"]
@@ -1081,6 +1086,9 @@ def post_process_search_hits(
 
             # Judge accessory words in the product part of "Product | feature | feature" titles.
             _t_scope = title_product_part(t_lower, q_tokens)
+            # "..., Sleeve and Stylus Included": accessories in the box; only the title's own name counts.
+            if _RE_BUNDLED_EXTRA.search(t_lower):
+                _t_scope = title_main_clause(_t_scope)
             # Drop parts made for the product ("Back Cover for iPhone 15"), not products that say what
             # they are for ("3 Axis Gimbal for Mobile", "Telescope for Kids", "Wallpaper for Wall").
             if is_part_for_product(t_lower, q_tokens):

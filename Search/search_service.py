@@ -22,12 +22,16 @@ from config import (
     get_mongo_collection,
 )
 from os_cache import CachedSearchClient
-from nlp_utils import RE_TOKENS, STOPWORDS, parse_price_intent
+from nlp_utils import RE_TOKENS, STOPWORDS, parse_price_intent, get_word_variants
+
+_RE_BRACKETED = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 from search_engine import (
     has_all_product_words,
     names_query_model,
     is_accessory_title,
+    is_part_for_product,
     title_main_clause,
+    _ACC_FILL_WORDS,
     search_products,
     suggest_correction,
     build_taxonomy,
@@ -486,10 +490,27 @@ class SearchService:
                             "_source": ["title", "price", "mrp", "discount", "brand", "sub_cat_id", "sid", "url"],
                         },
                     )
+                    # This fill searches only the query's last words ("zenbook duo"), unchecked by the engine.
+                    # A part made for the product ("Battery for Zenbook Duo") or a listing without the query's
+                    # other words ("LAPPYMIND ... ZenBook DUO Battery" for "asus zenbook duo") goes after the
+                    # engine's own results, never above a real product the engine found.
+                    # Judged on the product part of the query, as this fill is: "smartwatch for man" ->
+                    # smartwatches, whose titles rarely say "man".
+                    _q_words = [t for t in RE_TOKENS.findall(_bf_base.lower())
+                                if t not in STOPWORDS and not any(c.isdigit() for c in t)]
+                    # Accessory words in the listing's own name ("ASUS C41N1827 Battery ZenBook Pro Duo",
+                    # "... Zenbook Duo (UX8406) Touch Screen Protector"), unless the query asks for one.
+                    _acc_words = (_ACC_FILL_WORDS | {"battery", "batteries", "stylus"}) - {
+                        v for t in _q_words for v in (get_word_variants(t) | {t})}
+                    _name_words = lambda t: set(RE_TOKENS.findall(title_main_clause(_RE_BRACKETED.sub(" ", t))))
                     for _bh in _bf_res.get("hits", {}).get("hits", []):
                         _bsrc = _bh.get("_source", {})
                         _bpid = str(_bsrc.get("product_id") or _bh.get("_id", "")).strip()
                         if _bpid and _bpid not in valid_product_ids:
+                            _bt = (_bsrc.get("title") or "").lower()
+                            if (is_part_for_product(_bt, _q_words) or not has_all_product_words(_bt, _q_words)
+                                    or _name_words(_bt) & _acc_words):
+                                _bh["_svc_weak"] = True
                             _bh["_score"] = min(_bh.get("_score") or 0.5, 0.5)
                             valid_product_ids.append(_bpid)
                             hit_map[_bpid] = (_bh, _bsrc)
@@ -509,9 +530,11 @@ class SearchService:
         _extra_combo = lambda pid: bool(_hit(pid).get("_extra_combo"))
         _combos_last = [pid for pid in _rest if _extra_combo(pid)]
         _rest = [pid for pid in _rest if not _extra_combo(pid)]
+        _svc_weak = [pid for pid in _rest if _hit(pid).get("_svc_weak")]
+        _rest = [pid for pid in _rest if not _hit(pid).get("_svc_weak")]
         _head_ok = [pid for pid in _rest if not _hit(pid).get("_head_miss")]
         _head_bad = [pid for pid in _rest if _hit(pid).get("_head_miss")]
-        _rest = _head_ok + _head_bad + _combos_last
+        _rest = _head_ok + _head_bad + _svc_weak + _combos_last
         # Listings outside the query's dominant parent category (engine `_off_group`) go after those inside it.
         _off = lambda pid: _hit(pid).get("_off_group", 0)
         _rest = [pid for pid in _rest if not _off(pid)] + [pid for pid in _rest if _off(pid)]
